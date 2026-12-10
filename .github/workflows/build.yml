@@ -56,7 +56,7 @@ jobs:
 
   windows:
     needs: create-release
-    runs-on: windows-latest
+    runs-on: windows-2022
     env:
       CMAKE_CUDA_ARCHITECTURES: "61-virtual;75-real;86-real;89-real"
     steps:
