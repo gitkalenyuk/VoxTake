@@ -1,0 +1,5 @@
+# Copy this file to `config.toml` and point paths to your local libclang and CMake installations.
+# On GitHub Actions these are injected via environment variables (`LIBCLANG_PATH`, `CMAKE`).
+[env]
+# LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
+# CMAKE = 'C:\Program Files\CMake\bin\cmake.exe'

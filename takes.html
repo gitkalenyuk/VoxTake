@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="uk">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>VoxTake — дублі</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,600&display=swap" rel="stylesheet" />
+    <script type="module" src="/src/takes.ts"></script>
+  </head>
+  <body class="tk-body">
+    <header class="titlebar" data-tauri-drag-region>
+      <div class="tb-brand" data-tauri-drag-region>
+        <span class="logo" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+        <span class="tb-name" data-tauri-drag-region>Дублі</span>
+      </div>
+      <div class="tb-center" data-tauri-drag-region></div>
+      <div class="tb-win">
+        <button data-win="min" aria-label="Згорнути"><i data-ic="minus"></i></button>
+        <button data-win="max" aria-label="Розгорнути"><i data-ic="square"></i></button>
+        <button data-win="close" class="close" aria-label="Закрити"><i data-ic="x"></i></button>
+      </div>
+    </header>
+    <div class="tk-head">
+      <div><h2 id="tk-title">Немає проєкту</h2><div class="sub" id="tk-sub"></div></div>
+      <div class="acts">
+        <label class="search search-sm"><i data-ic="search"></i><input type="search" id="tk-search" placeholder="Знайти фразу…" aria-label="Знайти фразу" /></label>
+        <div class="seg" id="tk-filter" role="group" aria-label="Які фрази показувати">
+          <button data-f="all" class="is-active">Усі фрази</button>
+          <button data-f="todo">Без хорошого дубля</button>
+          <button data-f="multi">Де є вибір</button>
+        </div>
+        <button class="btn btn-sm" id="tk-speed" title="Швидкість відтворення">1×</button>
+        <button class="btn btn-ghost btn-danger" id="tk-trash" title="Видалити всі погані дублі з кошика"><i data-ic="eraser"></i><span>Очистити кошик</span></button>
+        <button class="btn" id="tk-final"><i data-ic="play"></i><span>final.wav</span></button>
+        <button class="btn btn-solid" id="tk-export"><i data-ic="download"></i><span>Зібрати final.wav</span></button>
+      </div>
+    </div>
+    <div class="tk-list" id="tk-list"></div>
+  </body>
+</html>

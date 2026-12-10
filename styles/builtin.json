@@ -1,0 +1,1112 @@
+[
+ {
+  "id": "news-anchor",
+  "name": "Новини / диктор",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 5.6,
+   "syllables_per_sec_std": 0.42,
+   "tolerance_pct": 15,
+   "words_per_min": 146
+  },
+  "pauses": {
+   "between_phrases_max_sec": 0.35,
+   "inside_phrase_max_sec": 0.25,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 135,
+   "f0_p90_hz": 227,
+   "range_semitones": 9,
+   "phrase_end_fall_semitones": -6,
+   "min_range_semitones": 3.6,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 6,
+   "target_lufs": -16
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 2.0,
+   "phrase_len_sec_max": 6.0
+  }
+ },
+ {
+  "id": "ad-energetic",
+  "name": "Реклама енергійна",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 6.8,
+   "syllables_per_sec_std": 0.61,
+   "tolerance_pct": 18,
+   "words_per_min": 177
+  },
+  "pauses": {
+   "between_phrases_max_sec": 0.15,
+   "inside_phrase_max_sec": 0.15,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 120,
+   "f0_p90_hz": 255,
+   "range_semitones": 13,
+   "phrase_end_fall_semitones": -5,
+   "min_range_semitones": 5.2,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 5,
+   "target_lufs": -14
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 1.5,
+   "phrase_len_sec_max": 5.0
+  }
+ },
+ {
+  "id": "trailer-epic",
+  "name": "Трейлер епічний",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 3.6,
+   "syllables_per_sec_std": 0.36,
+   "tolerance_pct": 20,
+   "words_per_min": 94
+  },
+  "pauses": {
+   "between_phrases_max_sec": 0.7,
+   "inside_phrase_max_sec": 0.4,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 131,
+   "f0_p90_hz": 234,
+   "range_semitones": 10,
+   "phrase_end_fall_semitones": -9,
+   "min_range_semitones": 4.0,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 8,
+   "target_lufs": -16
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 1.5,
+   "phrase_len_sec_max": 5.0
+  }
+ },
+ {
+  "id": "asmr-whisper",
+  "name": "ASMR / шепіт",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 3.8,
+   "syllables_per_sec_std": 0.47,
+   "tolerance_pct": 25,
+   "words_per_min": 99
+  },
+  "pauses": {
+   "between_phrases_max_sec": 0.9,
+   "inside_phrase_max_sec": 0.5,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 156,
+   "f0_p90_hz": 196,
+   "range_semitones": 4,
+   "phrase_end_fall_semitones": -3,
+   "min_range_semitones": 2.5,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 14,
+   "target_lufs": -23
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 2.0,
+   "phrase_len_sec_max": 7.0
+  }
+ },
+ {
+  "id": "audiobook",
+  "name": "Аудіокнига",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 5.0,
+   "syllables_per_sec_std": 0.45,
+   "tolerance_pct": 18,
+   "words_per_min": 130
+  },
+  "pauses": {
+   "between_phrases_max_sec": 0.6,
+   "inside_phrase_max_sec": 0.35,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 131,
+   "f0_p90_hz": 234,
+   "range_semitones": 10,
+   "phrase_end_fall_semitones": -6,
+   "min_range_semitones": 4.0,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 10,
+   "target_lufs": -18
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 2.5,
+   "phrase_len_sec_max": 8.0
+  }
+ },
+ {
+  "id": "documentary",
+  "name": "Документальний фільм",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 4.6,
+   "syllables_per_sec_std": 0.34,
+   "tolerance_pct": 15,
+   "words_per_min": 120
+  },
+  "pauses": {
+   "between_phrases_max_sec": 0.55,
+   "inside_phrase_max_sec": 0.3,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 135,
+   "f0_p90_hz": 227,
+   "range_semitones": 9,
+   "phrase_end_fall_semitones": -7,
+   "min_range_semitones": 3.6,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 8,
+   "target_lufs": -18
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 2.5,
+   "phrase_len_sec_max": 7.0
+  }
+ },
+ {
+  "id": "kids-tale",
+  "name": "Казка для дітей",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 4.4,
+   "syllables_per_sec_std": 0.48,
+   "tolerance_pct": 22,
+   "words_per_min": 115
+  },
+  "pauses": {
+   "between_phrases_max_sec": 0.6,
+   "inside_phrase_max_sec": 0.35,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 110,
+   "f0_p90_hz": 278,
+   "range_semitones": 16,
+   "phrase_end_fall_semitones": -6,
+   "min_range_semitones": 6.4,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 10,
+   "target_lufs": -18
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 2.0,
+   "phrase_len_sec_max": 6.0
+  }
+ },
+ {
+  "id": "sports-commentator",
+  "name": "Спортивний коментатор",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 7.6,
+   "syllables_per_sec_std": 0.95,
+   "tolerance_pct": 25,
+   "words_per_min": 198
+  },
+  "pauses": {
+   "between_phrases_max_sec": 0.2,
+   "inside_phrase_max_sec": 0.15,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 113,
+   "f0_p90_hz": 270,
+   "range_semitones": 15,
+   "phrase_end_fall_semitones": -4,
+   "min_range_semitones": 6.0,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 6,
+   "target_lufs": -14
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 1.5,
+   "phrase_len_sec_max": 5.0
+  }
+ },
+ {
+  "id": "podcast-casual",
+  "name": "Подкаст розмовний",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 5.5,
+   "syllables_per_sec_std": 0.69,
+   "tolerance_pct": 25,
+   "words_per_min": 143
+  },
+  "pauses": {
+   "between_phrases_max_sec": 0.45,
+   "inside_phrase_max_sec": 0.4,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 131,
+   "f0_p90_hz": 234,
+   "range_semitones": 10,
+   "phrase_end_fall_semitones": -5,
+   "min_range_semitones": 4.0,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 10,
+   "target_lufs": -16
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 2.0,
+   "phrase_len_sec_max": 8.0
+  }
+ },
+ {
+  "id": "motivational",
+  "name": "Мотиваційна промова",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 4.8,
+   "syllables_per_sec_std": 0.53,
+   "tolerance_pct": 22,
+   "words_per_min": 125
+  },
+  "pauses": {
+   "between_phrases_max_sec": 0.7,
+   "inside_phrase_max_sec": 0.35,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 117,
+   "f0_p90_hz": 262,
+   "range_semitones": 14,
+   "phrase_end_fall_semitones": -8,
+   "min_range_semitones": 5.6,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 8,
+   "target_lufs": -14
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 1.5,
+   "phrase_len_sec_max": 5.0
+  }
+ },
+ {
+  "id": "meditation",
+  "name": "Медитація",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 3.2,
+   "syllables_per_sec_std": 0.4,
+   "tolerance_pct": 25,
+   "words_per_min": 83
+  },
+  "pauses": {
+   "between_phrases_max_sec": 1.4,
+   "inside_phrase_max_sec": 0.8,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 151,
+   "f0_p90_hz": 202,
+   "range_semitones": 5,
+   "phrase_end_fall_semitones": -4,
+   "min_range_semitones": 2.5,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 12,
+   "target_lufs": -23
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 2.5,
+   "phrase_len_sec_max": 7.0
+  }
+ },
+ {
+  "id": "horror-story",
+  "name": "Хорор-історія",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 4.2,
+   "syllables_per_sec_std": 0.46,
+   "tolerance_pct": 22,
+   "words_per_min": 110
+  },
+  "pauses": {
+   "between_phrases_max_sec": 0.8,
+   "inside_phrase_max_sec": 0.5,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 139,
+   "f0_p90_hz": 220,
+   "range_semitones": 8,
+   "phrase_end_fall_semitones": -7,
+   "min_range_semitones": 3.2,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 12,
+   "target_lufs": -18
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 2.0,
+   "phrase_len_sec_max": 6.0
+  }
+ },
+ {
+  "id": "tech-review",
+  "name": "Техно-огляд",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 6.2,
+   "syllables_per_sec_std": 0.56,
+   "tolerance_pct": 18,
+   "words_per_min": 162
+  },
+  "pauses": {
+   "between_phrases_max_sec": 0.25,
+   "inside_phrase_max_sec": 0.2,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 131,
+   "f0_p90_hz": 234,
+   "range_semitones": 10,
+   "phrase_end_fall_semitones": -5,
+   "min_range_semitones": 4.0,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 6,
+   "target_lufs": -14
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 2.0,
+   "phrase_len_sec_max": 6.0
+  }
+ },
+ {
+  "id": "shorts-hype",
+  "name": "Shorts / хайп",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 7.2,
+   "syllables_per_sec_std": 0.65,
+   "tolerance_pct": 18,
+   "words_per_min": 188
+  },
+  "pauses": {
+   "between_phrases_max_sec": 0.1,
+   "inside_phrase_max_sec": 0.1,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 117,
+   "f0_p90_hz": 262,
+   "range_semitones": 14,
+   "phrase_end_fall_semitones": -5,
+   "min_range_semitones": 5.6,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 5,
+   "target_lufs": -12
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 1.5,
+   "phrase_len_sec_max": 4.5
+  }
+ },
+ {
+  "id": "corporate",
+  "name": "Корпоративне відео",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 5.2,
+   "syllables_per_sec_std": 0.39,
+   "tolerance_pct": 15,
+   "words_per_min": 136
+  },
+  "pauses": {
+   "between_phrases_max_sec": 0.45,
+   "inside_phrase_max_sec": 0.25,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 139,
+   "f0_p90_hz": 220,
+   "range_semitones": 8,
+   "phrase_end_fall_semitones": -6,
+   "min_range_semitones": 3.2,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 7,
+   "target_lufs": -16
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 2.5,
+   "phrase_len_sec_max": 6.5
+  }
+ },
+ {
+  "id": "lecture",
+  "name": "Лекція / e-learning",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 4.9,
+   "syllables_per_sec_std": 0.44,
+   "tolerance_pct": 18,
+   "words_per_min": 128
+  },
+  "pauses": {
+   "between_phrases_max_sec": 0.55,
+   "inside_phrase_max_sec": 0.3,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 139,
+   "f0_p90_hz": 220,
+   "range_semitones": 8,
+   "phrase_end_fall_semitones": -6,
+   "min_range_semitones": 3.2,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 8,
+   "target_lufs": -18
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 2.5,
+   "phrase_len_sec_max": 7.0
+  }
+ },
+ {
+  "id": "history-narrator",
+  "name": "Історичний оповідач",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 4.8,
+   "syllables_per_sec_std": 0.43,
+   "tolerance_pct": 18,
+   "words_per_min": 125
+  },
+  "pauses": {
+   "between_phrases_max_sec": 0.6,
+   "inside_phrase_max_sec": 0.3,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 131,
+   "f0_p90_hz": 234,
+   "range_semitones": 10,
+   "phrase_end_fall_semitones": -7,
+   "min_range_semitones": 4.0,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 8,
+   "target_lufs": -17
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 2.5,
+   "phrase_len_sec_max": 7.0
+  }
+ },
+ {
+  "id": "popular-science",
+  "name": "Науково-популярний",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 5.6,
+   "syllables_per_sec_std": 0.5,
+   "tolerance_pct": 18,
+   "words_per_min": 146
+  },
+  "pauses": {
+   "between_phrases_max_sec": 0.35,
+   "inside_phrase_max_sec": 0.25,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 127,
+   "f0_p90_hz": 240,
+   "range_semitones": 11,
+   "phrase_end_fall_semitones": -6,
+   "min_range_semitones": 4.4,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 7,
+   "target_lufs": -15
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 2.0,
+   "phrase_len_sec_max": 6.5
+  }
+ },
+ {
+  "id": "poetry",
+  "name": "Поезія",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 3.9,
+   "syllables_per_sec_std": 0.49,
+   "tolerance_pct": 25,
+   "words_per_min": 102
+  },
+  "pauses": {
+   "between_phrases_max_sec": 1.0,
+   "inside_phrase_max_sec": 0.5,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 124,
+   "f0_p90_hz": 247,
+   "range_semitones": 12,
+   "phrase_end_fall_semitones": -8,
+   "min_range_semitones": 4.8,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 12,
+   "target_lufs": -18
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 1.5,
+   "phrase_len_sec_max": 5.0
+  }
+ },
+ {
+  "id": "radio-dj",
+  "name": "Радіо-діджей",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 6.6,
+   "syllables_per_sec_std": 0.73,
+   "tolerance_pct": 22,
+   "words_per_min": 172
+  },
+  "pauses": {
+   "between_phrases_max_sec": 0.2,
+   "inside_phrase_max_sec": 0.15,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 120,
+   "f0_p90_hz": 255,
+   "range_semitones": 13,
+   "phrase_end_fall_semitones": -4,
+   "min_range_semitones": 5.2,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 5,
+   "target_lufs": -13
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 1.5,
+   "phrase_len_sec_max": 5.0
+  }
+ },
+ {
+  "id": "streamer",
+  "name": "Стрімер / геймер",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 6.9,
+   "syllables_per_sec_std": 0.86,
+   "tolerance_pct": 25,
+   "words_per_min": 180
+  },
+  "pauses": {
+   "between_phrases_max_sec": 0.2,
+   "inside_phrase_max_sec": 0.2,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 113,
+   "f0_p90_hz": 270,
+   "range_semitones": 15,
+   "phrase_end_fall_semitones": -3,
+   "min_range_semitones": 6.0,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 9,
+   "target_lufs": -14
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 1.5,
+   "phrase_len_sec_max": 5.0
+  }
+ },
+ {
+  "id": "weather",
+  "name": "Прогноз погоди",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 6.0,
+   "syllables_per_sec_std": 0.45,
+   "tolerance_pct": 15,
+   "words_per_min": 157
+  },
+  "pauses": {
+   "between_phrases_max_sec": 0.3,
+   "inside_phrase_max_sec": 0.2,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 131,
+   "f0_p90_hz": 234,
+   "range_semitones": 10,
+   "phrase_end_fall_semitones": -5,
+   "min_range_semitones": 4.0,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 6,
+   "target_lufs": -15
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 2.0,
+   "phrase_len_sec_max": 6.0
+  }
+ },
+ {
+  "id": "noir",
+  "name": "Детектив нуар",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 4.5,
+   "syllables_per_sec_std": 0.45,
+   "tolerance_pct": 20,
+   "words_per_min": 117
+  },
+  "pauses": {
+   "between_phrases_max_sec": 0.6,
+   "inside_phrase_max_sec": 0.35,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 143,
+   "f0_p90_hz": 214,
+   "range_semitones": 7,
+   "phrase_end_fall_semitones": -8,
+   "min_range_semitones": 2.8,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 9,
+   "target_lufs": -17
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 2.0,
+   "phrase_len_sec_max": 6.0
+  }
+ },
+ {
+  "id": "unboxing",
+  "name": "Розпакування / unboxing",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 6.0,
+   "syllables_per_sec_std": 0.66,
+   "tolerance_pct": 22,
+   "words_per_min": 157
+  },
+  "pauses": {
+   "between_phrases_max_sec": 0.3,
+   "inside_phrase_max_sec": 0.25,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 124,
+   "f0_p90_hz": 247,
+   "range_semitones": 12,
+   "phrase_end_fall_semitones": -4,
+   "min_range_semitones": 4.8,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 8,
+   "target_lufs": -14
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 1.5,
+   "phrase_len_sec_max": 5.5
+  }
+ },
+ {
+  "id": "tutorial",
+  "name": "Туторіал / інструкція",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 5.3,
+   "syllables_per_sec_std": 0.48,
+   "tolerance_pct": 18,
+   "words_per_min": 138
+  },
+  "pauses": {
+   "between_phrases_max_sec": 0.45,
+   "inside_phrase_max_sec": 0.3,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 139,
+   "f0_p90_hz": 220,
+   "range_semitones": 8,
+   "phrase_end_fall_semitones": -5,
+   "min_range_semitones": 3.2,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 7,
+   "target_lufs": -16
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 2.0,
+   "phrase_len_sec_max": 6.0
+  }
+ },
+ {
+  "id": "public-speech",
+  "name": "Публічна промова",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 4.7,
+   "syllables_per_sec_std": 0.52,
+   "tolerance_pct": 22,
+   "words_per_min": 123
+  },
+  "pauses": {
+   "between_phrases_max_sec": 0.7,
+   "inside_phrase_max_sec": 0.4,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 124,
+   "f0_p90_hz": 247,
+   "range_semitones": 12,
+   "phrase_end_fall_semitones": -7,
+   "min_range_semitones": 4.8,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 9,
+   "target_lufs": -16
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 1.5,
+   "phrase_len_sec_max": 5.5
+  }
+ },
+ {
+  "id": "tiktok-facts",
+  "name": "Факти для TikTok",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 7.0,
+   "syllables_per_sec_std": 0.63,
+   "tolerance_pct": 18,
+   "words_per_min": 183
+  },
+  "pauses": {
+   "between_phrases_max_sec": 0.12,
+   "inside_phrase_max_sec": 0.12,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 124,
+   "f0_p90_hz": 247,
+   "range_semitones": 12,
+   "phrase_end_fall_semitones": -6,
+   "min_range_semitones": 4.8,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 5,
+   "target_lufs": -13
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 1.5,
+   "phrase_len_sec_max": 5.0
+  }
+ },
+ {
+  "id": "rapid-fire",
+  "name": "Скоромовка / аукціон",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 9.0,
+   "syllables_per_sec_std": 1.12,
+   "tolerance_pct": 25,
+   "words_per_min": 235
+  },
+  "pauses": {
+   "between_phrases_max_sec": 0.1,
+   "inside_phrase_max_sec": 0.1,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 139,
+   "f0_p90_hz": 220,
+   "range_semitones": 8,
+   "phrase_end_fall_semitones": -3,
+   "min_range_semitones": 3.2,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 6,
+   "target_lufs": -14
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 1.5,
+   "phrase_len_sec_max": 5.0
+  }
+ },
+ {
+  "id": "inspired-story",
+  "name": "Натхненна оповідь",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 4.3,
+   "syllables_per_sec_std": 0.54,
+   "tolerance_pct": 25,
+   "words_per_min": 112
+  },
+  "pauses": {
+   "between_phrases_max_sec": 0.9,
+   "inside_phrase_max_sec": 0.45,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 117,
+   "f0_p90_hz": 262,
+   "range_semitones": 14,
+   "phrase_end_fall_semitones": -8,
+   "min_range_semitones": 5.6,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 11,
+   "target_lufs": -16
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 1.5,
+   "phrase_len_sec_max": 5.0
+  }
+ },
+ {
+  "id": "business-pitch",
+  "name": "Бізнес-пітч",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 5.4,
+   "syllables_per_sec_std": 0.49,
+   "tolerance_pct": 18,
+   "words_per_min": 141
+  },
+  "pauses": {
+   "between_phrases_max_sec": 0.45,
+   "inside_phrase_max_sec": 0.25,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 175.0,
+   "f0_p10_hz": 131,
+   "f0_p90_hz": 234,
+   "range_semitones": 10,
+   "phrase_end_fall_semitones": -6,
+   "min_range_semitones": 4.0,
+   "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+   "dynamic_range_db": 7,
+   "target_lufs": -15
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 2.0,
+   "phrase_len_sec_max": 6.0
+  }
+ }
+]

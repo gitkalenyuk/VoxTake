@@ -1,0 +1,37 @@
+{
+  "id": "dammer-true-crime",
+  "name": "True Crime / напружений",
+  "source": "вбудований пресет",
+  "language": "ru",
+  "tempo": {
+    "syllables_per_sec": 6.77,
+    "syllables_per_sec_std": 0.96,
+    "tolerance_pct": 25,
+    "words_per_min": 154
+  },
+  "pauses": {
+    "between_phrases_max_sec": 0.26,
+    "inside_phrase_max_sec": 0.2,
+    "silence_ratio": 0.002
+  },
+  "pitch": {
+    "f0_median_hz": 200,
+    "f0_p10_hz": 121,
+    "f0_p90_hz": 268,
+    "range_semitones": 13.7,
+    "phrase_end_fall_semitones": -7.2,
+    "min_range_semitones": 4.5,
+    "max_end_rise_semitones": 6.0
+  },
+  "loudness": {
+    "dynamic_range_db": 5.1,
+    "target_lufs": -14
+  },
+  "timbre": {
+    "spectral_centroid_hz": 1570
+  },
+  "phrasing": {
+    "phrase_len_sec_min": 1.8,
+    "phrase_len_sec_max": 8.2
+  }
+}

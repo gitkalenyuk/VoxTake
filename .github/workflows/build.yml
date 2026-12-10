@@ -1,0 +1,129 @@
+# Builds VoxTake installers for Windows (x64 + CUDA worker) and macOS (Apple Silicon + Intel, Metal built in).
+name: Release Build
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.0.0)"
+        required: false
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  create-release:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${{ github.ref_name }}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      - name: Ensure GitHub Release exists
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --title "VoxTake $TAG" \
+              --notes-file - <<'EOF'
+          ## VoxTake — Open-Source Караоке-студія озвучки з AI
+
+          - **Windows (x64):** інсталятор `*-setup.exe` із вбудованим GPU-воркером NVIDIA CUDA
+          - **macOS (Apple Silicon / Intel):** `.dmg` із вбудованим прискоренням Apple Metal
+
+          ### Примітка для macOS
+          Збірка відкритого коду без платного Apple Developer підпису. Після перенесення `VoxTake.app` у **Програми (Applications)** виконай у Терміналі:
+          ```bash
+          xattr -cr /Applications/VoxTake.app
+          ```
+
+          🌐 **Сайт проєкту:** https://gitkalenyuk.github.io/VoxTake/
+          EOF
+          fi
+
+  windows:
+    needs: create-release
+    runs-on: windows-latest
+    env:
+      CMAKE_CUDA_ARCHITECTURES: "61-virtual;75-real;86-real;89-real"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Jimver/cuda-toolkit@v0.2.24
+        with:
+          cuda: "12.9.1"
+          method: network
+          sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "thrust", "visual_studio_integration"]'
+      - name: libclang and cmake for whisper.cpp
+        shell: pwsh
+        run: |
+          pip install libclang
+          $dir = python -c "import clang, os; print(os.path.join(os.path.dirname(clang.__file__), 'native'))"
+          "LIBCLANG_PATH=$dir" >> $env:GITHUB_ENV
+          "CMAKE=cmake" >> $env:GITHUB_ENV
+      - name: GPU worker (CUDA)
+        shell: pwsh
+        run: |
+          cargo build --release --features cuda --manifest-path src-tauri/gpu-worker/Cargo.toml
+          Copy-Item src-tauri/gpu-worker/target/release/voxtake-gpu.exe src-tauri/binaries/voxtake-gpu-cuda.exe
+      - run: npm ci
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          args: --bundles nsis
+          tagName: ${{ needs.create-release.outputs.tag }}
+          releaseName: VoxTake ${{ needs.create-release.outputs.tag }}
+          releaseDraft: false
+
+  macos:
+    needs: create-release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-14        # Apple Silicon (M1/M2/M3/M4)
+            target: aarch64-apple-darwin
+          - runner: macos-15-intel  # Intel x86_64
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: cmake and libclang for whisper.cpp
+        run: |
+          command -v cmake >/dev/null 2>&1 || brew install cmake
+          echo "CMAKE=$(command -v cmake)" >> $GITHUB_ENV
+          echo "LIBCLANG_PATH=$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib" >> $GITHUB_ENV
+      - run: npm ci
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          args: --target ${{ matrix.target }} --bundles dmg
+          tagName: ${{ needs.create-release.outputs.tag }}
+          releaseName: VoxTake ${{ needs.create-release.outputs.tag }}
+          releaseDraft: false

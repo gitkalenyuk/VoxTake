@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="uk" class="prompter-doc">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>VoxTake — суфлер</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,600&display=swap" rel="stylesheet" />
+    <script type="module" src="/src/prompter.ts"></script>
+  </head>
+  <body class="prompter-body">
+    <div class="pr" id="pr">
+      <div class="pr-bar" data-tauri-drag-region>
+        <span class="onair"><span class="onair-dot"></span><span id="pr-air-label">Тиша</span></span>
+        <span class="pr-count" id="pr-count" data-tauri-drag-region></span>
+        <span class="pr-meters" data-tauri-drag-region>
+          <span class="pr-tempo" id="pr-tempo"></span>
+          <span id="pr-score"></span>
+        </span>
+        <div class="pr-acts">
+          <button class="pr-btn" id="pr-rec" title="Старт / стоп запису" aria-label="Старт або стоп запису"><i data-ic="mic"></i></button>
+          <button class="pr-btn" id="pr-prev" title="Попередня фраза" aria-label="Попередня фраза"><i data-ic="chevron-left"></i></button>
+          <button class="pr-btn" id="pr-next" title="Наступна фраза" aria-label="Наступна фраза"><i data-ic="chevron-right"></i></button>
+          <button class="pr-btn pr-txt-btn" id="pr-font-down" title="Зменшити шрифт" aria-label="Зменшити шрифт">A−</button>
+          <button class="pr-btn pr-txt-btn" id="pr-font-up" title="Збільшити шрифт" aria-label="Збільшити шрифт">A+</button>
+          <button class="pr-btn" id="pr-mirror" title="Дзеркальний режим" aria-label="Дзеркальний режим"><i data-ic="flip-horizontal-2"></i></button>
+          <button class="pr-btn" id="pr-close" aria-label="Сховати суфлер"><i data-ic="x"></i></button>
+        </div>
+      </div>
+      <div class="pr-stage">
+        <canvas id="pr-canvas" aria-hidden="true"></canvas>
+        <div class="pr-text" id="pr-text"></div>
+      </div>
+      <div class="pr-reason" id="pr-reason" role="status" aria-live="polite"></div>
+    </div>
+  </body>
+</html>

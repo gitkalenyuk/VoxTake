@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="uk">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>VoxTake — Караоке-студія озвучки з авто-відкатом і локальним AI</title>
+    <meta name="description" content="Читай текст без зупинок. VoxTake підсвічує слова наживо, сам відкочує при обмовці, рівняє темп та інтонацію під обраний стиль і збирає ефірний final.wav + .srt локально на GPU." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500;1,600&family=Golos+Text:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="./styles.css" />
+    <script type="module" src="./main.js"></script>
+  </head>
+  <body>
+    <header class="site-nav">
+      <a class="brand" href="#top" aria-label="VoxTake на початок">
+        <span class="brand-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+        <span class="brand-name">VoxTake</span>
+      </a>
+      <nav class="nav-links" aria-label="Навігація">
+        <a href="#cinema">Як працює</a>
+        <a href="#styles">Стилі</a>
+        <a href="#studio">Інтерфейс</a>
+        <a href="#craft">Звук</a>
+        <a href="#faq">Питання</a>
+        <a href="https://github.com/gitkalenyuk/VoxTake" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+      <a class="nav-cta" href="#download">Завантажити · Win / Mac</a>
+    </header>
+
+    <main id="top">
+      <!-- ============ 3-SCENE 3D PARALLAX SCROLL STAGE ============ -->
+      <section class="scroll-cinema" id="cinema" aria-label="Сцена озвучки">
+        <div class="cinema-sticky">
+          <div class="cinema-backdrop" aria-hidden="true"></div>
+
+          <!-- Scene 2: Invisible crimson-obsidian film cut overlay & vortex -->
+          <div class="vortex-cut" id="vortex-cut" aria-hidden="true"></div>
+          <div class="scene-vortex" id="scene-vortex" aria-hidden="true">
+            <img class="vortex-disc" id="vortex-disc" src="./assets/layer-vortex.webp" alt="" decoding="async" />
+            <div class="vortex-ring-glow"></div>
+            <div class="vortex-pills" id="vortex-pills">
+              <span class="v-pill vp-1">Авто-відкат фрази</span>
+              <span class="v-pill vp-2">Вирізання повторів</span>
+              <span class="v-pill vp-3">6.0 скл/с · Темп</span>
+              <span class="v-pill vp-4">−14 LUFS · Ефір</span>
+            </div>
+          </div>
+
+          <!-- Scene 1: Floating editorial display + exploded 3D studio layers -->
+          <div class="hero-copy" id="hero-copy">
+            <p class="hero-eyebrow"><span class="live-dot"></span>ON AIR · ЛОКАЛЬНИЙ AI НА GPU</p>
+            <h1 class="hero-title">Читай<br /><em>без зупинок.</em></h1>
+            <p class="hero-sub">Ти просто читаєш з телесуфлера. VoxTake слухає в реальному часі, при збої сам відкочує на початок фрази, вирізає повтори і видає зведений <code>final.wav</code> та субтитри <code>.srt</code>.</p>
+            <div class="hero-actions">
+              <a class="btn-primary" href="#download">Завантажити · Win / Mac</a>
+              <a class="btn-ghost" href="#styles">Обрати стиль зачитки ↓</a>
+            </div>
+          </div>
+
+          <div class="layer-stage" aria-hidden="true">
+            <!-- Mid parallax layers -->
+            <img class="layer layer-pop" id="layer-pop" src="./assets/layer-popfilter.webp" alt="" decoding="async" />
+            <img class="layer layer-phones" id="layer-phones" src="./assets/layer-headphones.webp" alt="" decoding="async" />
+
+            <!-- Core Hero Mic (LCP image, fetchpriority high) -->
+            <div class="hero-mic-wrap" id="hero-mic-wrap">
+              <div class="hero-mic-aura"></div>
+              <img class="hero-mic" src="./assets/mic-hero-crimson.webp" alt="Студійний конденсаторний мікрофон VoxTake" fetchpriority="high" decoding="sync" />
+            </div>
+
+            <!-- Oversized out-of-focus foreground lens layers for 3D depth -->
+            <img class="layer-fg fg-pop" id="fg-pop" src="./assets/layer-popfilter.webp" alt="" decoding="async" />
+            <img class="layer-fg fg-phones" id="fg-phones" src="./assets/layer-headphones.webp" alt="" decoding="async" />
+          </div>
+
+          <!-- Scene 2 editorial copy -->
+          <div class="vortex-copy" id="vortex-copy">
+            <span class="vortex-eyebrow">02 · ІНТЕЛЕКТУАЛЬНИЙ АВТО-ВІДКАТ</span>
+            <h2>Збився? Просто повтори фразу.</h2>
+            <p>Не треба тиснути «стоп» чи різати тишу в DAW. Почув помилку або затримку — VoxTake тихо ставить мітку й бере наступний чистий прогін.</p>
+          </div>
+
+          <!-- Progress & scroll rail -->
+          <div class="cinema-rail" aria-hidden="true">
+            <button class="rail-dot is-active" data-p="0.02"><span>01</span> Сцена</button>
+            <button class="rail-dot" data-p="0.54"><span>02</span> Вихор дублів</button>
+            <button class="rail-dot" data-p="0.92"><span>03</span> Стиль</button>
+          </div>
+
+          <div class="scroll-cue" id="scroll-cue" aria-hidden="true">
+            <span>Гортай</span>
+            <i class="cue-line"></i>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ PIXEL-LOCKED STYLE CONFIGURATOR ============ -->
+      <section class="configurator" id="styles" data-mood="crimson">
+        <div class="config-glow" aria-hidden="true"></div>
+        <div class="wrap config-grid">
+          <div class="mic-stage">
+            <div class="mic-halo" aria-hidden="true"></div>
+            <div class="mic-lock-frame">
+              <img class="mic-variant is-active" data-mood="crimson" src="./assets/mic-hero-crimson.webp" alt="Студійний мікрофон — стиль True Crime Напружений" loading="lazy" decoding="async" />
+              <img class="mic-variant" data-mood="amber" src="./assets/mic-hero-amber.webp" alt="Студійний мікрофон — стиль Подкаст Late Night" loading="lazy" decoding="async" />
+              <img class="mic-variant" data-mood="emerald" src="./assets/mic-hero-emerald.webp" alt="Студійний мікрофон — стиль Документальний диктор" loading="lazy" decoding="async" />
+            </div>
+          </div>
+
+          <div class="config-panel">
+            <span class="section-eyebrow">31 ПРОФІЛЬ ЗАЧИТКИ · СПЕКТРАЛЬНИЙ ЕТАЛОН</span>
+            <h2>Обери свій стиль.</h2>
+            <p class="section-lead">Кожен дубль порівнюється з еталоном за темпом, інтонацією та паузами. Змінити настрій студії — один клік, без перезапису проєкту.</p>
+
+            <div class="style-tabs" role="tablist" aria-label="Стилі зачитки">
+              <button class="style-tab is-active" role="tab" aria-selected="true" data-style="crimson">
+                <span class="sw sw-crimson"></span>
+                <span class="tab-txt"><b>True Crime · Напружений</b><small>щільна подача · 6.0 скл/с</small></span>
+                <span class="tab-tag">7 пт</span>
+              </button>
+              <button class="style-tab" role="tab" aria-selected="false" data-style="amber">
+                <span class="sw sw-amber"></span>
+                <span class="tab-txt"><b>Подкаст · Late Night</b><small>теплий тембр · 5.1 скл/с</small></span>
+                <span class="tab-tag">9 пт</span>
+              </button>
+              <button class="style-tab" role="tab" aria-selected="false" data-style="emerald">
+                <span class="sw sw-emerald"></span>
+                <span class="tab-txt"><b>Диктор · Документалка</b><small>чиста дикція · 5.6 скл/с</small></span>
+                <span class="tab-tag">11 пт</span>
+              </button>
+            </div>
+
+            <div class="telemetry-grid" id="telemetry-grid">
+              <div class="t-cell"><span>Темп</span><b id="cfg-tempo">6.0 скл/с</b></div>
+              <div class="t-cell"><span>Інтонація</span><b id="cfg-pitch">7 пт</b></div>
+              <div class="t-cell"><span>Гучність</span><b id="cfg-lufs">−14 LUFS</b></div>
+              <div class="t-cell"><span>Пауза макс.</span><b id="cfg-pause">0.38 с</b></div>
+            </div>
+
+            <div class="engine-switch">
+              <div class="seg-toggle" role="group" aria-label="Рушій розпізнавання">
+                <button class="seg-opt is-active" data-eng="gpu">Локально · Whisper GPU</button>
+                <button class="seg-opt" data-eng="cloud">Хмара · Deepgram / ElevenLabs</button>
+              </div>
+              <p class="eng-note" id="cfg-eng-note">94 секунди аудіо перевіряються за 3.6 с на NVIDIA CUDA або Apple Metal. Жодного байта в інтернет.</p>
+            </div>
+
+            <div class="download-box" id="download">
+              <div class="dl-grid">
+                <a class="btn-primary dl-os" id="dl-win" href="https://github.com/gitkalenyuk/VoxTake/releases/latest" target="_blank" rel="noopener noreferrer">
+                  <span class="dl-title">Windows x64</span>
+                  <small id="dl-win-meta">Інсталятор .exe + CUDA</small>
+                </a>
+                <a class="btn-primary dl-os dl-alt" id="dl-mac-arm" href="https://github.com/gitkalenyuk/VoxTake/releases/latest" target="_blank" rel="noopener noreferrer">
+                  <span class="dl-title">macOS Apple Silicon</span>
+                  <small id="dl-mac-arm-meta">.dmg з Metal GPU</small>
+                </a>
+              </div>
+              <div class="dl-sub-row">
+                <a class="dl-chip" id="dl-mac-x64" href="https://github.com/gitkalenyuk/VoxTake/releases/latest" target="_blank" rel="noopener noreferrer">macOS Intel (.dmg)</a>
+                <a class="dl-chip" href="https://github.com/gitkalenyuk/VoxTake/releases" target="_blank" rel="noopener noreferrer">Усі релізи на GitHub</a>
+                <a class="dl-chip" href="https://github.com/gitkalenyuk/VoxTake" target="_blank" rel="noopener noreferrer">Вихідний код (MIT)</a>
+              </div>
+              <div class="dl-meta" id="dl-release-note">Open-source реліз v1.0.0 · 31 вбудований стиль · 4 мови + AI-помічник Воксі</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ REAL PRODUCT INTERFACE SHOWCASE ============ -->
+      <section class="showcase" id="studio">
+        <div class="wrap">
+          <div class="showcase-head">
+            <div>
+              <span class="section-eyebrow">ІНТЕРФЕЙС ПРОГРАМИ</span>
+              <h2>Все, що потрібно біля мікрофона.</h2>
+            </div>
+            <div class="ui-tabs" role="tablist" aria-label="Екрани VoxTake">
+              <button class="ui-tab is-active" role="tab" aria-selected="true" data-shot="stage">Сцена та суфлер</button>
+              <button class="ui-tab" role="tab" aria-selected="false" data-shot="styles">31 стиль та імпорт</button>
+              <button class="ui-tab" role="tab" aria-selected="false" data-shot="takes">Дублі та .srt</button>
+            </div>
+          </div>
+
+          <div class="bezel">
+            <div class="bezel-bar" aria-hidden="true">
+              <span class="dots"><i></i><i></i><i></i></span>
+              <span class="bezel-title" id="bezel-title">VoxTake — Сцена запису</span>
+            </div>
+            <div class="shot-frame">
+              <img class="shot-img is-active" data-shot="stage" src="./assets/app-stage.webp" alt="Головна сцена VoxTake з телесуфлером, індикаторами темпу та інтонації" loading="lazy" decoding="async" />
+              <img class="shot-img" data-shot="styles" src="./assets/app-styles.webp" alt="Редактор та каталог 31 стилю озвучки в VoxTake" loading="lazy" decoding="async" />
+              <img class="shot-img" data-shot="takes" src="./assets/app-takes.webp" alt="Вікно перегляду дублів із хвилеформою та вирізанням повторів" loading="lazy" decoding="async" />
+            </div>
+          </div>
+
+          <div class="feature-strip">
+            <article class="f-card">
+              <span class="f-num">01</span>
+              <h3>Плавучий телесуфлер</h3>
+              <p>Окреме прозоре вікно поверх будь-якої програми з дзеркальним режимом, наголосами та бігучим маркером темпу.</p>
+            </article>
+            <article class="f-card">
+              <span class="f-num">02</span>
+              <h3>Стиль із будь-якого MP3</h3>
+              <p>Перетягни приклад улюбленого диктора — VoxTake сам виміряє темп, діапазон інтонації, паузи і збереже як твій пресет.</p>
+            </article>
+            <article class="f-card">
+              <span class="f-num">03</span>
+              <h3>Редактор прямо на Сцені</h3>
+              <p>Помітив одрук під час читання? Виправ чи встав фразу прямо в ефірі без повернення у вкладку сценарію.</p>
+            </article>
+            <article class="f-card f-voxie">
+              <img src="./assets/voxie-idle.webp" alt="Воксі — анімований помічник VoxTake" loading="lazy" decoding="async" />
+              <div>
+                <span class="f-num">04 · AI-ПОМІЧНИК</span>
+                <h3>Воксі допоможе на старті</h3>
+                <p>Живий персонаж бігає інтерфейсом, підказує налаштування мікрофона й моделей 4 мовами (UK / EN / RU / IT).</p>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ CRAFT & AUDIO MASTERING BAND ============ -->
+      <section class="craft" id="craft">
+        <div class="wrap craft-grid">
+          <div class="craft-media">
+            <img src="./assets/studio-wide.webp" alt="Студійна стійка з конденсаторним мікрофоном і моніторними навушниками" loading="lazy" decoding="async" />
+          </div>
+          <div class="craft-copy">
+            <span class="section-eyebrow">МАСТЕРИНГ ПІСЛЯ ЗАПИСУ</span>
+            <h2>Ефірний ланцюжок без жодного плагіна.</h2>
+            <p class="section-lead">Коли всі фрази мають хороший дубль, один клік запускає повністю локальну обробку й експорт.</p>
+            <ol class="dsp-steps">
+              <li><b>01 · 80 Hz High-Pass</b><span>Відсікає низькочастотний гул столу та дихання.</span></li>
+              <li><b>02 · Спектральний Denoise</b><span>Адаптивне очищення шуму кімнати між словами.</span></li>
+              <li><b>03 · Tone-Match EQ + Компресія</b><span>Підганяє щільність та яскравість під вибраний стиль.</span></li>
+              <li><b>04 · EBU R128 + final.srt</b><span>Точна гучність LUFS і готові таймкод-субтитри.</span></li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ CONCISE ACCORDION FAQ ============ -->
+      <section class="faq" id="faq">
+        <div class="wrap faq-wrap">
+          <div class="faq-head">
+            <span class="section-eyebrow">ЧАСТІ ЗАПИТАННЯ</span>
+            <h2>Коротко про головне.</h2>
+          </div>
+          <div class="faq-list">
+            <details open>
+              <summary>Чи потрібен інтернет для роботи VoxTake?</summary>
+              <p>Ні. Локальні моделі Whisper працюють на твоєму процесорі або відеокарті без жодних запитів у мережу. За бажанням можна увімкнути хмарну перевірку через Deepgram, ElevenLabs або OpenAI.</p>
+            </details>
+            <details>
+              <summary>Які прискорювачі підтримуються?</summary>
+              <p>На Windows — NVIDIA CUDA (приблизно 3.6 секунди на півторахвилинний уривок), на macOS — Apple Metal. Якщо дискретної карти немає, програма спокійно працює на CPU.</p>
+            </details>
+            <details>
+              <summary>Як працює авто-відкат, якщо я обмовився?</summary>
+              <p>VoxTake постійно звіряє розпізнані слова з текстом поточної фрази. Якщо темп зірвався, з'явилися зайві повтори чи пропуск слів — програма ставить мітку й плавно повертає фокус на початок фрази зі звуковим тіком або без нього.</p>
+            </details>
+            <details>
+              <summary>Чи можу я створити стиль озвучки зі свого старого відео?</summary>
+              <p>Так. Відкрий вкладку «Стилі», кинь MP3/WAV/M4A із прикладом подачі — VoxTake сам побудує профіль темпу, розмаху інтонації, пауз та навіть прив'яже короткі аудіо-референси для кнопки «Референс».</p>
+            </details>
+            <details>
+              <summary>Як відкрити `.dmg` на macOS без попереджень Gatekeeper?</summary>
+              <p>Це відкритий open-source проєкт без платного Apple Developer підпису. Перетягни VoxTake у «Програми» (Applications), потім виконай в Терміналі <code>xattr -cr /Applications/VoxTake.app</code> або клацни правою кнопкою по іконці → «Відкрити».</p>
+            </details>
+            <details>
+              <summary>Які гарячі клавіші доступні в ефірі?</summary>
+              <p>Глобальні комбінації працюють навіть коли вікно згорнуте в трей, а всередині Сцени — Space (запис), P (пауза), Backspace (відкат), стрілки (фрази), Enter (хороший дубль) та «?» для повної шпаргалки.</p>
+            </details>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap footer-row">
+        <div class="brand">
+          <span class="brand-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+          <span class="brand-name">VoxTake</span>
+          <span class="foot-tag">v1.0.0 · MIT Open Source</span>
+        </div>
+        <div class="footer-links">
+          <a href="#cinema">Сцена</a>
+          <a href="#styles">Стилі</a>
+          <a href="#studio">Інтерфейс</a>
+          <a href="https://github.com/gitkalenyuk/VoxTake/releases" target="_blank" rel="noopener noreferrer">Завантажити</a>
+          <a href="https://github.com/gitkalenyuk/VoxTake" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>
