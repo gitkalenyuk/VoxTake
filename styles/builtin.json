@@ -1,5 +1,42 @@
 [
  {
+  "id": "natural-voice",
+  "name": "Природна зачитка",
+  "source": "вбудований пресет",
+  "language": "",
+  "tempo": {
+   "syllables_per_sec": 5.5,
+   "syllables_per_sec_std": 0.7,
+   "tolerance_pct": 25,
+   "words_per_min": 144
+  },
+  "pauses": {
+   "between_phrases_max_sec": 0.55,
+   "inside_phrase_max_sec": 0.4,
+   "silence_ratio": 0
+  },
+  "pitch": {
+   "f0_median_hz": 165,
+   "f0_p10_hz": 130,
+   "f0_p90_hz": 206,
+   "range_semitones": 8,
+   "phrase_end_fall_semitones": -3,
+   "min_range_semitones": 2.5,
+   "max_end_rise_semitones": 6
+  },
+  "loudness": {
+   "dynamic_range_db": 9,
+   "target_lufs": -16
+  },
+  "timbre": {
+   "spectral_centroid_hz": 0
+  },
+  "phrasing": {
+   "phrase_len_sec_min": 1.5,
+   "phrase_len_sec_max": 8.5
+  }
+ },
+ {
   "id": "news-anchor",
   "name": "Новини / диктор",
   "source": "вбудований пресет",

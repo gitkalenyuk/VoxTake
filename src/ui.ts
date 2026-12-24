@@ -2,7 +2,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Phrase } from "./api";
 
-const raw = import.meta.glob("../node_modules/lucide-static/icons/{mic,square,pause,play,rotate-ccw,chevron-left,chevron-right,check,audio-lines,file-text,folder,sliders-horizontal,cpu,settings,download,trash-2,folder-open,volume-2,x,minus,copy,picture-in-picture-2,layers,plus,upload,search,zap,cloud,hard-drive,keyboard,headphones,wand-sparkles,circle-check,circle-alert,info,undo-2,skip-forward,skip-back,thumbs-up,music,gauge,activity,timer,speech,ear,refresh-cw,external-link,scissors,audio-waveform,captions,ellipsis,pencil,save,library,flip-horizontal-2,subtitles,file-up,eraser,fast-forward,share,file-audio,check-check,volume-x,bell,bell-off,sparkles,circle-help,message-circle,globe,bot,chevron-down}.svg", {
+const raw = import.meta.glob("../node_modules/lucide-static/icons/{panel-left,panel-right,archive,archive-restore,history,sun,moon,sliders-vertical,arrow-up-right,arrow-right,list-filter,list,expand,shrink,bookmark,bookmark-check,book-open,focus,radio,circle-play,circle-dashed,clock-3,file-volume,case-sensitive,mouse-pointer-click,scan,align-center,file-plus-2,mic,square,pause,play,rotate-ccw,chevron-left,chevron-right,check,audio-lines,file-text,folder,sliders-horizontal,cpu,settings,download,trash-2,folder-open,volume-2,x,minus,copy,picture-in-picture-2,layers,plus,upload,search,zap,cloud,hard-drive,keyboard,headphones,wand-sparkles,circle-check,circle-alert,info,undo-2,skip-forward,skip-back,thumbs-up,music,gauge,activity,timer,speech,ear,refresh-cw,external-link,scissors,audio-waveform,captions,ellipsis,pencil,save,library,flip-horizontal-2,subtitles,file-up,eraser,fast-forward,share,file-audio,check-check,volume-x,bell,bell-off,sparkles,circle-help,message-circle,globe,bot,chevron-down}.svg", {
   query: "?raw",
   import: "default",
   eager: true,
@@ -65,12 +65,14 @@ export async function guard<T>(p: Promise<T>): Promise<T | undefined> {
 // ---------- formatting ----------
 export function fmtTime(sec: number): string {
   if (!isFinite(sec)) return "—";
-  const m = Math.floor(sec / 60);
-  const s = Math.round(sec - m * 60);
+  const seconds = Math.max(0, Math.round(sec));
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
   return m ? `${m} хв ${String(s).padStart(2, "0")} с` : `${s} с`;
 }
 
 export function clock(sec: number): string {
+  sec = Number.isFinite(sec) ? Math.max(0, Math.floor(sec)) : 0;
   const m = Math.floor(sec / 60);
   return `${String(m).padStart(2, "0")}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
 }
@@ -117,7 +119,10 @@ export function guessLang(text: string): string | null {
   if (lat > cyr && lat >= 20) {
     // a few very common words are enough to tell the big Latin-script languages apart
     const words = t.split(/[^a-zàèéìòùáíóúñäöüßçâêîôûãõąćęłńśźż]+/);
-    const hits = (list: string) => words.filter((w) => list.split(" ").includes(w)).length;
+    const hits = (list: string) => {
+      const common = new Set(list.split(" "));
+      return words.filter((w) => common.has(w)).length;
+    };
     const score: [string, number][] = [
       ["en", hits("the and of to is in that it was for with")],
       ["it", hits("il di che e la per un non sono con una gli")],
@@ -167,9 +172,32 @@ const isMac = navigator.userAgent.includes("Mac");
 /** Wire a custom title bar: drag region is in the markup, buttons get their actions here. */
 export function initChrome() {
   document.documentElement.classList.toggle("mac", isMac);
-  if (!("__TAURI_INTERNALS__" in window)) return;
+  document.querySelectorAll<HTMLButtonElement>("button[title]").forEach((b) => {
+    if (!b.getAttribute("aria-label") && !b.innerText.trim()) b.setAttribute("aria-label", b.title);
+  });
+  const toggle = $("theme-toggle");
+  function theme() {
+    const dark = localStorage.getItem("voxtake.theme") === "dark";
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    if (toggle) {
+      toggle.innerHTML = icon(dark ? "sun" : "moon");
+      toggle.title = dark ? "Світла тема" : "Темна тема";
+      toggle.setAttribute("aria-label", toggle.title);
+    }
+    window.dispatchEvent(new Event("voxtake:theme"));
+  }
+  theme();
+  toggle?.addEventListener("click", () => {
+    localStorage.setItem("voxtake.theme", document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+    theme();
+  });
+  window.addEventListener("storage", (e) => { if (e.key === "voxtake.theme") theme(); });
+  if (!("__TAURI_INTERNALS__" in window)) {
+    document.querySelectorAll<HTMLElement>(".tb-win").forEach((el) => { el.hidden = true; });
+    return;
+  }
   const w = getCurrentWindow();
   document.querySelector("[data-win=min]")?.addEventListener("click", () => w.minimize());
   document.querySelector("[data-win=max]")?.addEventListener("click", () => w.toggleMaximize());
-  document.querySelector("[data-win=close]")?.addEventListener("click", () => w.hide());
+  document.querySelector("[data-win=close]")?.addEventListener("click", () => w.close());
 }

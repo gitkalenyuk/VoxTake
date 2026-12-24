@@ -83,6 +83,10 @@ impl Resampler {
         if input.is_empty() {
             return;
         }
+        if self.ratio == 1.0 {
+            out.extend_from_slice(input);
+            return;
+        }
         let mut prev = self.last;
         // position is measured with index -1 = self.last
         for (k, &sample) in input.iter().enumerate() {
@@ -90,7 +94,7 @@ impl Resampler {
                 Some(f) => f.step(sample),
                 None => sample,
             };
-            while self.pos < k as f64 {
+            while self.pos <= k as f64 {
                 let frac = (self.pos - (k as isize - 1) as f64) as f32;
                 out.push(prev + (cur - prev) * frac);
                 self.pos += self.ratio;
@@ -173,6 +177,15 @@ pub fn pitch_track(x: &[f32], sr: u32, hop: usize) -> Vec<f32> {
     out
 }
 
+fn speech_threshold(levels: &[f32]) -> f32 {
+    let voice = percentile(levels, 0.95);
+    // Let a steady room floor fluctuate without breaking a one-second pause
+    // into many isolated 10 ms gaps. On continuous speech, cap the adaptive
+    // part well below the loud syllables so soft consonants remain audible.
+    let room = percentile(levels, 0.10);
+    (voice - 30.).max((room + 6.).min(voice - 22.)).max(-52.)
+}
+
 /// Frame-level speech flags (10 ms frames) for 16 kHz audio.
 pub fn speech_frames(x: &[f32]) -> (Vec<bool>, usize) {
     let hop = (SR16 / 100) as usize;
@@ -180,9 +193,7 @@ pub fn speech_frames(x: &[f32]) -> (Vec<bool>, usize) {
     if levels.is_empty() {
         return (vec![], hop);
     }
-    let p95 = percentile(&levels, 0.95);
-    // breaths and room noise sit ~30 dB under the voice
-    let thr = (p95 - 30.0).max(-52.0);
+    let thr = speech_threshold(&levels);
     (levels.iter().map(|l| *l > thr).collect(), hop)
 }
 
@@ -251,20 +262,22 @@ pub fn apply_cuts(x: &[f32], sr: u32, cuts: &[(f32, f32)]) -> Vec<f32> {
 pub fn join(pieces: &[&[f32]], xf: usize) -> Vec<f32> {
     let mut out: Vec<f32> = Vec::new();
     for p in pieces {
-        if out.is_empty() {
-            out.extend_from_slice(p);
-            continue;
-        }
-        let n = xf.min(out.len()).min(p.len());
-        let base = out.len() - n;
-        for i in 0..n {
-            let t = (i as f32 + 0.5) / n as f32;
-            let (g_out, g_in) = ((t * std::f32::consts::FRAC_PI_2).cos(), (t * std::f32::consts::FRAC_PI_2).sin());
-            out[base + i] = out[base + i] * g_out + p[i] * g_in;
-        }
-        out.extend_from_slice(&p[n..]);
+        append(&mut out, p, xf);
     }
     out
+}
+
+/// Append one clip, returning its sample-accurate starting offset for subtitles.
+pub fn append(out: &mut Vec<f32>, p: &[f32], xf: usize) -> usize {
+    let n = xf.min(out.len()).min(p.len());
+    let base = out.len() - n;
+    for i in 0..n {
+        let t = (i as f32 + 0.5) / n as f32;
+        let (g_out, g_in) = ((t * std::f32::consts::FRAC_PI_2).cos(), (t * std::f32::consts::FRAC_PI_2).sin());
+        out[base + i] = out[base + i] * g_out + p[i] * g_in;
+    }
+    out.extend_from_slice(&p[n..]);
+    base
 }
 
 /// Tidy the pauses of a piece of speech:
@@ -352,11 +365,101 @@ pub fn tidy_pauses(x: &[f32], sr: u32, max_sec: Option<f32>, debreath: bool) -> 
 
 /// Where the speech really starts near `t` (seconds, 16 kHz audio): the last quiet frame before it.
 pub fn refine_start(x16: &[f32], t: f32) -> f32 {
+    speech_onset(x16, t, 12)
+}
+
+/// When the first word was misheard, an ordinary word space immediately
+/// before the first match should not win over the pause between sentences.
+pub fn incomplete_start(x16: &[f32], t: f32) -> f32 {
+    speech_onset(x16, t, 22)
+}
+
+fn speech_onset(x16: &[f32], t: f32, gap: usize) -> f32 {
+    // DTW can mark a short first word near its *end*. Look back only as far
+    // as a clear attack following a pause, to keep the initial consonant.
+    let hop = SR16 as usize / 100;
+    let at = ((t * 100.0).round() as usize).min(x16.len() / hop);
+    let first = at.saturating_sub(74);
+    let last = (at + 8).min(x16.len() / hop);
+    let levels: Vec<_> = (first..last).map(|i| db(rms(&x16[i*hop..(i+1)*hop]))).collect();
+    if levels.len() >= gap + 5 {
+        let threshold = (percentile(&levels, 0.95) - 21.0).max(-55.0);
+        for i in (gap..=levels.len() - 5).rev() {
+            if first + i > at + 2 || levels[i] < threshold { continue; }
+            if levels[i-gap..i].iter().all(|l| *l < threshold)
+                && levels[i..i+5].iter().filter(|l| **l >= threshold).count() >= 3
+            {
+                // Padding helps with soft consonants, but in a clean digital
+                // pause the last quiet frame is already a safe boundary.
+                let pad = if levels[i-4..i].iter().all(|l| *l < -75.0) { 1 } else { 4 };
+                return (first + i - pad) as f32 / 100.0;
+            }
+        }
+    }
     refine_edge(x16, t, -0.14, 0.03, false)
+}
+
+/// A final word can be timestamped in the middle of its last syllable or
+/// at the end of microphone padding. Use the actual decay into quiet when
+/// it is near that word, without crossing a distinct pause into new speech.
+pub fn final_word_end(x16: &[f32], t: f32) -> Option<f32> {
+    let hop = SR16 as usize / 100;
+    let frames = x16.len() / hop;
+    let at = ((t * 100.).round() as usize).min(frames);
+    if frames < 15 || frames - at > 100 { return None; }
+    let first = at.saturating_sub(85);
+    let levels: Vec<_> = (first..frames).map(|i| db(rms(&x16[i*hop..(i+1)*hop]))).collect();
+    let loud = percentile(&levels, 0.95);
+    // Trailing digital padding must not make a noisy room look silent.
+    let active: Vec<_> = levels.iter().copied().filter(|v| *v > -80.).collect();
+    let room = percentile(&active, 0.10);
+    if room > -49. && loud - room >= 18. {
+        // A noisy floor may never drop below the absolute quiet threshold.
+        // Find a sustained return to that floor following a clear voiced
+        // region. One isolated spike is not another syllable.
+        let floor = (room + 6.).min(loud - 20.);
+        let local = at - first;
+        let begin = local.saturating_sub(45).max(10);
+        let finish = (local + 40).min(levels.len().saturating_sub(14));
+        if let Some(i) = (begin..=finish).find(|&i| {
+            levels[i] < floor
+                && levels[i.saturating_sub(30)..i].iter().filter(|v| **v > floor + 4.).count() >= 4
+                && levels[i..i+14].iter().filter(|v| **v >= floor).count() <= 1
+                && levels[i..i+14].iter().all(|v| *v < floor + 6.)
+                && !levels[i..local.max(i)].windows(5).any(|s| s.iter().all(|v| *v > floor + 6.))
+        }) {
+            return Some((first + i + 5) as f32 * 0.01);
+        }
+    }
+    let threshold = (loud - 28.).clamp(-56., -43.);
+    let end = levels.iter().rposition(|v| *v >= threshold)? + 1;
+    if levels.len() - end < 8 || end < 6 || first + end > at + 50 { return None; }
+    if levels[end-6..end].iter().filter(|v| **v >= threshold).count() < 3 { return None; }
+    if first + end > at && levels[at-first..end].windows(14).any(|s| s.iter().all(|v| *v < threshold)) {
+        return None;
+    }
+    let pad = if levels[end..end+3].iter().all(|v| *v < -75.) { 1 } else { 3 };
+    Some((first + end + pad) as f32 * 0.01)
 }
 
 /// Where the speech really ends near `t`: the first quiet frame after it.
 pub fn refine_end(x16: &[f32], t: f32) -> f32 {
+    // An isolated dip inside a soft word ending is not a boundary. If the
+    // speaker pauses, prefer the start of sustained quiet plus a short tail.
+    let hop = SR16 as usize / 100;
+    let at = ((t * 100.0).round() as usize).min(x16.len() / hop);
+    let first = at.saturating_sub(65);
+    let last = (at + 40).min(x16.len() / hop);
+    let levels: Vec<_> = (first..last).map(|i| db(rms(&x16[i*hop..(i+1)*hop]))).collect();
+    if levels.len() >= 14 {
+        let threshold = (percentile(&levels, 0.95) - 24.0).max(-55.0);
+        for i in at.saturating_sub(first + 3)..=levels.len() - 14 {
+            if levels[i..i+14].iter().all(|l| *l < threshold) {
+                let tail = if levels[i..i+3].iter().all(|l| *l < -75.0) { 1 } else { 3 };
+                return (first + i + tail) as f32 / 100.0;
+            }
+        }
+    }
     refine_edge(x16, t, -0.03, 0.14, true)
 }
 
@@ -422,12 +525,12 @@ pub fn centroid16(x: &[f32]) -> f32 {
 }
 
 /// Gentle spectral noise reduction: per-bin noise floor from the quietest frames, Wiener-style gain.
-pub fn denoise(x: &[f32], sr: u32) -> Vec<f32> {
+pub fn denoise(x: &mut [f32], sr: u32, mut progress: impl FnMut(f32) -> anyhow::Result<()>) -> anyhow::Result<()> {
     use rustfft::{FftPlanner, num_complex::Complex};
     let n = if sr <= 24_000 { 1024 } else { 2048 };
     let hop = n / 4;
     if x.len() < n * 4 {
-        return x.to_vec();
+        return Ok(());
     }
     let mut planner = FftPlanner::<f32>::new();
     let fwd = planner.plan_fft_forward(n);
@@ -435,11 +538,12 @@ pub fn denoise(x: &[f32], sr: u32) -> Vec<f32> {
     let win: Vec<f32> = (0..n).map(|i| (0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / n as f32).cos()).sqrt()).collect();
     let frames = (x.len() - n) / hop + 1;
     let bins = n / 2 + 1;
-    let spectrum = |f: usize, buf: &mut Vec<Complex<f32>>| {
+    let mut scratch = vec![Complex::default(); fwd.get_inplace_scratch_len().max(inv.get_inplace_scratch_len())];
+    let spectrum = |x: &[f32], f: usize, buf: &mut [Complex<f32>], scratch: &mut [Complex<f32>]| {
         for i in 0..n {
             buf[i] = Complex::new(x[f * hop + i] * win[i], 0.0);
         }
-        fwd.process(buf);
+        fwd.process_with_scratch(buf, scratch);
     };
     // noise floor: the 10th percentile of each bin over (at most 1500) frames
     let step = (frames / 1500).max(1);
@@ -447,7 +551,7 @@ pub fn denoise(x: &[f32], sr: u32) -> Vec<f32> {
     let mut buf = vec![Complex::new(0.0f32, 0.0); n];
     let mut f = 0;
     while f < frames {
-        spectrum(f, &mut buf);
+        spectrum(x, f, &mut buf, &mut scratch);
         for k in 0..bins {
             mags[k].push(buf[k].norm());
         }
@@ -457,11 +561,14 @@ pub fn denoise(x: &[f32], sr: u32) -> Vec<f32> {
     drop(mags);
 
     const FLOOR: f32 = 0.25; // never more than 12 dB of reduction
-    let mut out = vec![0.0f32; x.len()];
-    let mut norm = vec![0.0f32; x.len()];
+    // At frame f, all samples before f * hop have been consumed. Keep just
+    // one overlap-add window and overwrite the finished prefix of x.
+    let mut out = vec![0.0f32; n];
+    let mut norm = vec![0.0f32; n];
     let mut prev = vec![1.0f32; bins];
     for f in 0..frames {
-        spectrum(f, &mut buf);
+        if f % 128 == 0 { progress(f as f32 / frames as f32)?; }
+        spectrum(x, f, &mut buf, &mut scratch);
         for k in 0..bins {
             let snr = buf[k].norm() / (noise[k] * 5.0 + 1e-9);
             let g = (snr * snr / (1.0 + snr * snr)).max(FLOOR);
@@ -473,16 +580,21 @@ pub fn denoise(x: &[f32], sr: u32) -> Vec<f32> {
                 buf[n - k] *= g;
             }
         }
-        inv.process(&mut buf);
+        inv.process_with_scratch(&mut buf, &mut scratch);
         for i in 0..n {
-            out[f * hop + i] += buf[i].re / n as f32 * win[i];
-            norm[f * hop + i] += win[i] * win[i];
+            out[i] += buf[i].re / n as f32 * win[i];
+            norm[i] += win[i] * win[i];
+        }
+        let ready = if f + 1 == frames { n } else { hop };
+        for i in 0..ready {
+            if norm[i] > 1e-3 { x[f * hop + i] = out[i] / norm[i]; }
+        }
+        for window in [&mut out, &mut norm] {
+            window.copy_within(hop.., 0);
+            window[n - hop..].fill(0.0);
         }
     }
-    for i in 0..x.len() {
-        out[i] = if norm[i] > 1e-3 { out[i] / norm[i] } else { x[i] };
-    }
-    out
+    progress(1.)
 }
 
 /// Tilt the tone toward the brightness of the style with one high shelf (at most 5 dB either way).
@@ -525,20 +637,23 @@ pub fn match_tone(x: &mut [f32], sr: u32, target_centroid_hz: f32) -> f32 {
 }
 
 /// Feed-forward compressor sized from the dynamic range of the style.
-pub fn compress(x: &mut [f32], sr: u32, dynamic_range_db: f32) {
+pub fn compress(x: &mut [f32], sr: u32, dynamic_range_db: f32, mut progress: impl FnMut(f32) -> anyhow::Result<()>) -> anyhow::Result<()> {
     let ratio = if dynamic_range_db <= 6.0 { 4.0 } else if dynamic_range_db <= 10.0 { 2.5 } else { 1.6 };
     let level = db(rms(x));
     let thr = level - (dynamic_range_db * 0.6).max(3.0);
     let att = (-1.0 / (0.005 * sr as f32)).exp();
     let rel = (-1.0 / (0.090 * sr as f32)).exp();
     let mut env = 0.0f32;
-    for s in x.iter_mut() {
+    let len = x.len();
+    for (i, s) in x.iter_mut().enumerate() {
+        if i % 262_144 == 0 { progress(i as f32 / len as f32)?; }
         let lvl = s.abs();
         env = if lvl > env { att * env + (1.0 - att) * lvl } else { rel * env + (1.0 - rel) * lvl };
         let e_db = db(env);
         let gain_db = if e_db > thr { (thr - e_db) * (1.0 - 1.0 / ratio) } else { 0.0 };
         *s *= 10f32.powf(gain_db / 20.0);
     }
+    progress(1.)
 }
 
 /// 2nd-order Butterworth high-pass filter to attenuate low-frequency rumble and plosives.
@@ -597,6 +712,17 @@ pub fn limit(x: &mut [f32]) {
             let limited = k + (ceiling - k) * ((a - k) / (ceiling - k)).tanh();
             *s = limited.copysign(*s);
         }
+    }
+}
+
+/// A manual cut can land midway through a waveform. Ease the transition
+/// to silence over 3 ms, without moving any sample or subtitle timestamp.
+pub fn fade_file_edges(x: &mut [f32], sr: u32) {
+    let n = (sr as usize * 3 / 1000).min(x.len() / 2);
+    for i in 0..n {
+        let gain = 0.5 - 0.5 * (std::f32::consts::PI * i as f32 / n as f32).cos();
+        x[i] *= gain;
+        x[x.len() - 1 - i] *= gain;
     }
 }
 
@@ -671,7 +797,8 @@ mod tests {
         };
         let mut x: Vec<f32> = (0..sr as usize).map(|_| noise()).collect();
         x.extend(tone(300.0, 1.0, sr, 0.4).iter().map(|s| s + noise()));
-        let y = denoise(&x, sr);
+        let mut y = x.clone();
+        denoise(&mut y, sr, |_| Ok(())).unwrap();
         let (hiss_in, hiss_out) = (rms(&x[2000..12000]), rms(&y[2000..12000]));
         let (tone_in, tone_out) = (rms(&x[20000..30000]), rms(&y[20000..30000]));
         assert!(hiss_out < hiss_in * 0.6, "{hiss_in} -> {hiss_out}");
@@ -702,6 +829,17 @@ mod tests {
         assert!((c_no_hf - c16).abs() < 50.0, "48k centroid should match 16k centroid: {c_no_hf} vs {c16}");
     }
     #[test]
+    fn a_fluctuating_noise_floor_does_not_break_up_pauses() {
+        let mut levels = vec![-11.; 300];
+        levels.extend([-42., -40., -37., -39.].repeat(25));
+        let gate = speech_threshold(&levels);
+        assert!(levels[300..].iter().all(|l| *l < gate));
+        assert!(gate < -32.);
+        assert_eq!(speech_threshold(&[-10., -11., -12., -10., -10.]), -32.);
+        assert_eq!(speech_threshold(&[-90., -40., -10., -15., -12.]), -40.);
+    }
+
+    #[test]
     fn edges_snap_to_silence() {
         let sr = 16000;
         let mut x = vec![0.0; 3200];
@@ -710,6 +848,48 @@ mod tests {
         assert!((refine_start(&x, 0.25) - 0.2).abs() < 0.03);
         assert!((refine_end(&x, 0.63) - 0.7).abs() < 0.03);
     }
+    #[test]
+    fn terminal_word_over_room_noise_keeps_a_tail_without_following_the_noise() {
+        let hop = SR16 as usize / 100;
+        let mut x = vec![0.012; 150 * hop];
+        x[10*hop..86*hop].fill(0.35);
+        x[93*hop..94*hop].fill(0.027);
+        for at in [0.78, 0.90, 1.13] {
+            let end = final_word_end(&x, at).unwrap();
+            assert!((0.89..0.94).contains(&end), "{at} -> {end}");
+        }
+        x[93*hop..120*hop].fill(0.18);
+        assert!(final_word_end(&x, 1.17).unwrap() >= 1.20);
+    }
+
+    #[test]
+    fn terminal_word_uses_sustained_decay_and_does_not_cross_a_pause() {
+        let hop = SR16 as usize / 100;
+        let mut x = vec![0.001; 150 * hop];
+        x[10*hop..63*hop].fill(0.35);
+        x[63*hop..86*hop].fill(0.035);
+        let trimmed = &x[..96*hop];
+        let a = final_word_end(trimmed, 0.50).unwrap();
+        let b = final_word_end(&x, 1.49).unwrap();
+        assert!((0.86..0.91).contains(&a));
+        assert!((a - b).abs() < 0.01);
+        x[105*hop..115*hop].fill(0.3);
+        assert_eq!(final_word_end(&x, 0.80), None);
+        assert_eq!(final_word_end(&[], 0.), None);
+    }
+    #[test]
+    fn speech_edges_keep_a_short_attack_and_a_quiet_ending() {
+        let hop = SR16 as usize / 100;
+        let mut x = vec![0.001; 150 * hop];
+        x[30*hop..64*hop].fill(0.25);
+        x[65*hop..76*hop].fill(0.025);
+        assert!(refine_start(&x, 0.68) <= 0.30);
+        assert!(refine_end(&x, 0.64) >= 0.76);
+        assert!(refine_end(&x, 0.64) < 0.90);
+        assert_eq!(refine_start(&[], 0.), 0.);
+        assert_eq!(refine_end(&[], 0.), 0.);
+    }
+
     #[test]
     fn percentile_ignores_nan() {
         assert!(percentile(&[], 0.5).is_nan());
@@ -722,6 +902,22 @@ mod tests {
         assert!(pitch_track(&[0.1; 100], 16_000, 320).is_empty());
         assert!(pitch_track(&[0.1; 2048], 16_000, 0).is_empty());
     }
+    #[test]
+    fn file_edges_are_smooth_and_leave_the_middle_untouched() {
+        for rate in [16_000, 44_100, 48_000, 96_000] {
+            let mut x = vec![-0.4; rate as usize];
+            fade_file_edges(&mut x, rate);
+            assert_eq!(x[0], 0.);
+            assert_eq!(*x.last().unwrap(), 0.);
+            let n = rate as usize * 3 / 1000;
+            assert!(x[..n].windows(2).all(|p| p[0] >= p[1]));
+            assert!(x[x.len()-n..].windows(2).all(|p| p[0] <= p[1]));
+            assert!(x[n..x.len()-n].iter().all(|v| *v == -0.4));
+        }
+        fade_file_edges(&mut [], 16_000);
+        fade_file_edges(&mut [0.2], 16_000);
+    }
+
     #[test]
     fn highpass_attenuates_rumble_keeps_voice() {
         let sr = 16_000;

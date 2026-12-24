@@ -2,12 +2,14 @@
 import { api, type Settings, type Style } from "./api";
 import { toast } from "./ui";
 
+let generation = 0;
 let audio: HTMLAudioElement | null = null;
 let url = "";
 let onStop: (() => void) | null = null;
 
 export function stop() {
-  speechSynthesis.cancel();
+  ++generation;
+  window.speechSynthesis?.cancel();
   if (audio) {
     audio.pause();
     audio = null;
@@ -21,14 +23,27 @@ export function stop() {
   cb?.();
 }
 
-/** Play bytes; `ended` fires when playback stops for any reason. Returns the element for progress. */
-export function playBytes(
-  bytes: ArrayBuffer | Uint8Array,
+/** A newer request, a project switch or a recording can cancel even a pending decode. */
+export async function playRequest(
+  load: () => Promise<ArrayBuffer | Uint8Array>,
   mime: string,
   ended?: () => void,
   opts?: { rate?: number; startSec?: number },
-): HTMLAudioElement {
+): Promise<HTMLAudioElement | null> {
   stop();
+  const request = generation;
+  let bytes: ArrayBuffer | Uint8Array;
+  try {
+    bytes = await load();
+  } catch (e) {
+    if (request === generation) toast(String(e));
+    return null;
+  }
+  if (request !== generation) return null;
+  if (!bytes?.byteLength) {
+    toast("Немає аудіо для відтворення", "info");
+    return null;
+  }
   url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: mime }));
   const a = new Audio(url);
   audio = a;
@@ -43,7 +58,11 @@ export function playBytes(
   a.addEventListener("loadedmetadata", applyStart, { once: true });
   a.addEventListener("ended", () => { if (audio === a) stop(); });
   a.addEventListener("error", () => { if (audio === a) { stop(); toast("Не вдалося відтворити звук"); } });
-  a.play().catch(() => {});
+  a.play().catch(() => {
+    if (audio !== a) return;
+    stop();
+    toast("Не вдалося почати відтворення звуку");
+  });
   return a;
 }
 
@@ -57,10 +76,11 @@ export function seek(sec: number) {
   }
 }
 
-export const isPlaying = () => !!audio || speechSynthesis.speaking;
+export const isPlaying = () => !!audio || !!window.speechSynthesis?.speaking;
 
 /** The system voice reads the phrase at the tempo of the style. */
 function speakSystem(text: string, style: Style | null, lang: string, voiceName: string): boolean {
+  if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return false;
   const u = new SpeechSynthesisUtterance(text);
   const voices = speechSynthesis.getVoices();
   const code = lang && lang !== "auto" ? lang : "";
@@ -86,11 +106,7 @@ export async function sampleTts(text: string, style: Style | null, lang: string,
     }
     return;
   }
-  try {
-    playBytes(await api.ttsSample(text), "audio/mpeg");
-  } catch (e) {
-    toast(String(e));
-  }
+  await playRequest(() => api.ttsSample(text), "audio/mpeg");
 }
 
 let refNth = 0;
@@ -100,26 +116,22 @@ export async function sampleRef(style: Style, seconds: number) {
   const key = `${style.id}:${Math.round(seconds)}`;
   refNth = key === refKey ? refNth + 1 : 0;
   refKey = key;
-  try {
-    playBytes(await api.styleSample(style.id, seconds, refNth), "audio/wav");
-  } catch (e) {
-    toast(String(e));
-  }
+  await playRequest(() => api.styleSample(style.id, seconds, refNth), "audio/wav");
 }
 
 export function systemVoices(): SpeechSynthesisVoice[] {
-  return speechSynthesis.getVoices();
+  return window.speechSynthesis?.getVoices() ?? [];
 }
 
 /** Can a sample of this language be spoken at all with the chosen voice engine? */
 export function ttsAvailable(settings: Settings, lang: string): boolean {
   if (settings.tts.engine !== "system") return true;
-  const voices = speechSynthesis.getVoices();
+  const voices = systemVoices();
   if (!voices.length) return false;
   return !lang || lang === "auto" || voices.some((v) => v.lang.toLowerCase().startsWith(lang));
 }
 
 /** Voices arrive a moment after start-up. */
 export function onVoices(fn: () => void) {
-  speechSynthesis.addEventListener("voiceschanged", fn);
+  window.speechSynthesis?.addEventListener("voiceschanged", fn);
 }

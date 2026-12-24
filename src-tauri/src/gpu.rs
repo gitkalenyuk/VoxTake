@@ -113,15 +113,24 @@ pub fn detect() -> Hardware {
 
     #[cfg(windows)]
     {
-        let ps = |q: &str| run("powershell", &["-NoProfile", "-NonInteractive", "-Command", q]);
-        if let Some(t) = ps("(Get-CimInstance Win32_Processor | Select-Object -First 1).Name") {
-            hw.cpu = t.trim().to_string();
-        }
-        if let Some(t) = ps("[math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory/1GB)") {
-            hw.ram_gb = t.trim().parse().ok();
-        }
-        if let Some(t) = ps("Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name + '|' + $_.AdapterRAM + '|' + $_.DriverVersion }") {
+        let query = r#"
+            [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+            $cpu = Get-ItemPropertyValue -Path 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0' -Name ProcessorNameString -ErrorAction SilentlyContinue
+            if ($cpu) { Write-Output ('cpu|' + $cpu) }
+            $ram = (Get-CimInstance Win32_ComputerSystem -OperationTimeoutSec 4 -ErrorAction SilentlyContinue).TotalPhysicalMemory
+            if ($ram) { Write-Output ('ram|' + [Math]::Round($ram / 1GB)) }
+            Get-CimInstance Win32_VideoController -OperationTimeoutSec 4 -ErrorAction SilentlyContinue | ForEach-Object { $_.Name + '|' + $_.AdapterRAM + '|' + $_.DriverVersion }
+        "#;
+        if let Some(t) = run("powershell", &["-NoProfile", "-NonInteractive", "-Command", query]) {
             for line in t.lines().filter(|l| l.contains('|')) {
+                if let Some(cpu) = line.strip_prefix("cpu|") {
+                    hw.cpu = cpu.trim().to_owned();
+                    continue;
+                }
+                if let Some(ram) = line.strip_prefix("ram|") {
+                    hw.ram_gb = ram.trim().parse().ok();
+                    continue;
+                }
                 let f: Vec<&str> = line.split('|').collect();
                 let name = f[0].trim().to_string();
                 if name.is_empty() || name.to_lowercase().contains("basic") || hw.gpus.iter().any(|g| g.name == name) {
@@ -170,13 +179,16 @@ pub fn worker_path(resource_dir: Option<&Path>, backend: &str) -> Option<PathBuf
         cands.push(d.join("binaries").join(&name));
         cands.push(d.join(&name));
         // dev: src-tauri/target/debug -> src-tauri/binaries
-        cands.push(d.join("../../binaries").join(&name));
+        if cfg!(debug_assertions) {
+            cands.push(d.join("../../binaries").join(&name));
+        }
     }
     cands.into_iter().find(|p| p.exists())
 }
 
-fn cuda_installed() -> bool {
-    CUDA_DLLS.iter().all(|d| cuda_dir().join(d).exists())
+pub fn cuda_installed() -> bool {
+    let dir = cuda_dir();
+    CUDA_DLLS.iter().all(|d| dir.join(d).is_file())
 }
 
 fn model_for_vram(mb: Option<u64>) -> &'static str {
@@ -208,7 +220,8 @@ pub fn plan(hw: &Hardware, resource_dir: Option<&Path>) -> Plan {
     }
     if let Some(g) = nvidia {
         let major: u32 = g.driver.as_deref().and_then(|d| d.split('.').next()).and_then(|x| x.parse().ok()).unwrap_or(0);
-        if major > 0 && major < 527 {
+        // The major in a four-part WMI driver version is not a CUDA driver branch.
+        if major > 0 && major < 527 && g.driver.as_deref().is_some_and(|s| s.matches('.').count() <= 1) {
             return Plan {
                 backend: "cpu".into(),
                 title: "Онови драйвер NVIDIA".into(),
@@ -222,18 +235,20 @@ pub fn plan(hw: &Hardware, resource_dir: Option<&Path>) -> Plan {
             };
         }
         let worker = worker_path(resource_dir, "cuda").is_some();
+        let installed = cuda_installed();
         return Plan {
             backend: "cuda".into(),
             title: format!("CUDA на {}", g.name),
             detail: format!(
-                "Драйвер {}{}. VoxTake докачає бібліотеки CUDA 12.9 з сервера NVIDIA (~530 МБ) у свою папку. Системний CUDA Toolkit не потрібен.{}",
-                g.driver.clone().unwrap_or_default(),
+                "Драйвер {}{}. {}{}",
+                g.driver.as_deref().unwrap_or("NVIDIA"),
                 g.cuda.as_ref().map(|c| format!(", підтримує CUDA до {c}")).unwrap_or_default(),
+                if installed { "Локальні бібліотеки CUDA встановлено." } else { "VoxTake може завантажити бібліотеки CUDA 12.9 від NVIDIA у власну папку." },
                 if worker { "" } else { " У цій збірці немає GPU-модуля voxtake-gpu-cuda: збери його (README) або встанови повну версію." }
             ),
-            download_mb: if cuda_installed() { 0 } else { 530 },
+            download_mb: if installed { 0 } else { 530 },
             worker_found: worker,
-            installed: cuda_installed(),
+            installed,
             installable: worker,
             recommended_model: model_for_vram(g.vram_mb).into(),
             action_url: None,
@@ -281,7 +296,11 @@ fn sha256_file(p: &Path) -> Result<String> {
 pub async fn install_cuda(mut progress: impl FnMut(&str, u64, u64)) -> Result<()> {
     use futures_util::StreamExt;
     use tokio::io::AsyncWriteExt;
-    let client = reqwest::Client::builder().user_agent("VoxTake/0.1").build()?;
+    let client = reqwest::Client::builder()
+        .user_agent(concat!("VoxTake/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(std::time::Duration::from_secs(20))
+        .read_timeout(std::time::Duration::from_secs(90))
+        .build()?;
     let manifest: serde_json::Value = client.get(CUDA_REDIST).send().await?.error_for_status()?.json().await?;
     let base = CUDA_REDIST.rsplit_once('/').map(|x| x.0).unwrap_or_default();
     let tmp = gpu_dir().join("download");
@@ -297,7 +316,7 @@ pub async fn install_cuda(mut progress: impl FnMut(&str, u64, u64)) -> Result<()
         let entry = &manifest[k]["windows-x86_64"];
         let rel = entry["relative_path"].as_str().ok_or_else(|| anyhow!("{k}: немає у маніфесті NVIDIA"))?;
         let want = entry["sha256"].as_str().unwrap_or_default().to_string();
-        let file = tmp.join(rel.rsplit('/').next().unwrap_or("part.zip"));
+        let file = tmp.join(format!("{k}.zip"));
         let ok_already = file.exists() && sha256_file(&file).map(|h| h == want).unwrap_or(false);
         if !ok_already {
             let resp = client.get(format!("{base}/{rel}")).send().await?.error_for_status()?;
@@ -341,18 +360,23 @@ fn unpack_dlls(zip_path: &Path, dst: &Path) -> Result<()> {
     for i in 0..z.len() {
         let mut e = z.by_index(i)?;
         let name = e.name().replace('\\', "/");
-        if name.contains("/bin/") && name.to_lowercase().ends_with(".dll") {
-            let fname = name.rsplit('/').next().unwrap_or_default().to_string();
-            let mut out = std::fs::File::create(dst.join(fname))?;
+        let base = name.rsplit('/').next().unwrap_or_default();
+        if name.contains("/bin/") && let Some(fname) = CUDA_DLLS.iter().find(|f| f.eq_ignore_ascii_case(base)) {
+            let mut out = tempfile::NamedTempFile::new_in(dst)?;
             std::io::copy(&mut e, &mut out)?;
+            out.as_file().sync_all()?;
+            out.persist(dst.join(fname))?;
         }
     }
     Ok(())
 }
 
 pub fn remove_cuda() -> Result<()> {
-    if cuda_dir().exists() {
-        std::fs::remove_dir_all(cuda_dir())?;
+    for file in CUDA_DLLS {
+        let path = cuda_dir().join(file);
+        if path.is_file() {
+            std::fs::remove_file(path)?;
+        }
     }
     Ok(())
 }

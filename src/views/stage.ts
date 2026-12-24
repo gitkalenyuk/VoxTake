@@ -1,13 +1,18 @@
 // The stage: prompter, live meters, timeline of phrases, takes of the current phrase, transport.
-import { ask, save } from "@tauri-apps/plugin-dialog";
-import { api, LANGS, on, type ExportResult, type Meter, type Progress, type Rollback, type TakeMeta } from "../api";
+import { ask, save } from "../dialogs";
+import { api, eligible, LANGS, on, type ExportResult, type Meter, type Progress, type Rollback, type TakeMeta } from "../api";
 import { $, clock, esc, fmtTime, guard, icon, kbdOne as kbd, toast } from "../ui";
 import { PitchPlot, VoiceRibbon } from "../visual";
 import { PrompterView } from "../prompterview";
 import * as player from "../player";
 import { S, bestTake, listen, refresh, saveSettings, syncStyle, tolerance } from "../store";
 import { applyStyleTheme } from "../theme";
-import studioMicUrl from "../assets/studio-mic.webp";
+import { initHome } from "./home";
+import { initPhraseMap } from "./phraseMap";
+import { initPhraseArchive } from "./phraseArchive";
+import { initRehearsal } from "./rehearsal";
+import { openExport } from "./export";
+import { acceptsChanges } from "../store";
 
 export function initStage(nav: (view: string) => void) {
   const ribbon = new VoiceRibbon($("stage-canvas") as HTMLCanvasElement);
@@ -15,8 +20,34 @@ export function initStage(nav: (view: string) => void) {
   const prompter = new PrompterView($("stage-text"), (i) => guard(api.action("goto", i)));
   let shownPhrase = -1;
   let shownMode = "";
-  let recAccumMs = 0;
-  let recResumeAt = 0;
+  const drawOnboard = initHome(nav);
+  const map = initPhraseMap();
+  const drawTimeline = map.draw;
+  let clockValue = 0;
+  let clipUntil = 0;
+  let zoom = Number(localStorage.getItem("voxtake.zoom")) || 1;
+  let recBusy = false;
+  let editPhrase = -1;
+  function scaleText(step = 0) {
+    zoom = Math.max(.7, Math.min(1.7, Math.round((zoom + step) * 10) / 10));
+    $("stage-text").style.setProperty("--read-scale", String(zoom));
+    localStorage.setItem("voxtake.zoom", String(zoom));
+    $<HTMLButtonElement>("font-less").disabled = zoom <= .7;
+    $<HTMLButtonElement>("font-more").disabled = zoom >= 1.7;
+    prompter.fit();
+  }
+  function toggleFocus(on = !document.body.classList.contains("focus-mode")) {
+    if (!S.project && on) return;
+    document.body.classList.toggle("focus-mode", on);
+    const button = $("b-focus");
+    button.setAttribute("aria-pressed", String(on));
+    button.innerHTML = icon(on ? "shrink" : "expand");
+    button.title = on ? "Вийти з фокуса (Esc)" : "Режим фокуса (F)";
+  }
+  $("b-focus").addEventListener("click", () => toggleFocus());
+  $("font-less").addEventListener("click", () => scaleText(-.1));
+  $("font-more").addEventListener("click", () => scaleText(.1));
+  scaleText();
   let playingId = "";
   let countdownTimer: number | null = null;
   let lastExport: ExportResult | null = null;
@@ -25,15 +56,38 @@ export function initStage(nav: (view: string) => void) {
   let editInsertMode = false;
 
   const phrase = () => (S.project && S.state ? S.project.phrases[S.state.phrase] ?? null : null);
+  const rehearsal = initRehearsal(prompter, drawMode);
+  initPhraseArchive(() => { cancelPreview(); closeEditor(); player.stop(); }, map.reveal);
+
+  function toggleRehearsal() {
+    if (editingOpen || recBusy || countdownTimer != null) return;
+    rehearsal.toggle();
+  }
+
+  function cancelPreview() {
+    rehearsal.stop();
+    cancelCountdown();
+  }
+
+  function escapePreview() {
+    if (editingOpen) { closeEditor(); return true; }
+    if (!rehearsal.running && countdownTimer == null) return false;
+    cancelPreview();
+    return true;
+  }
 
   function cancelCountdown() {
     if (countdownTimer != null) {
       clearInterval(countdownTimer);
       countdownTimer = null;
+      $<HTMLButtonElement>("b-rehearse").disabled = !acceptsChanges();
+      $("b-rec").setAttribute("aria-label", "Почати запис");
     }
     const ov = $("countdown-overlay");
     ov.hidden = true;
     ov.textContent = "";
+    $("b-rec-label").textContent = S.state?.mode === "idle" ? "Запис" : "Стоп";
+    document.body.classList.remove("counting");
   }
 
   function fillProjectStyles() {
@@ -44,7 +98,8 @@ export function initStage(nav: (view: string) => void) {
     }
     sel.hidden = false;
     sel.innerHTML = S.styles.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join("");
-    sel.value = S.styles.some((s) => s.id === S.project!.style_id) ? S.project!.style_id : S.styles[0]?.id ?? "";
+    sel.value = S.style?.id ?? "";
+    sel.title = sel.value === S.project.style_id ? "Стиль зачитки" : "Тимчасовий стиль. Поверни початковий стиль і відкрий проєкт знову.";
   }
 
   function closeEditor() {
@@ -57,7 +112,11 @@ export function initStage(nav: (view: string) => void) {
     const ph = phrase();
     if (!S.project || !ph) return;
     if (S.state && S.state.mode !== "idle") return toast("Спершу зупини запис");
+    if (!acceptsChanges()) return toast("Дочекайся обробки дублів");
+    cancelPreview();
     editingOpen = true;
+    editPhrase = ph.idx;
+    $("pe-title").textContent = insertAfter ? `Додати після фрази ${ph.idx + 1}` : `Редагування фрази ${ph.idx + 1}`;
     editInsertMode = insertAfter;
     $("phrase-edit").hidden = false;
     const ta = $("pe-text") as HTMLTextAreaElement;
@@ -70,13 +129,17 @@ export function initStage(nav: (view: string) => void) {
 
   // ---------- prompter ----------
   function drawPrompter() {
-    closeEditor();
-    const empty = !S.project ? "Створи проєкт у розділі «Текст»: встав текст і обери стиль." : "У проєкті немає фраз.";
+    if (editPhrase !== S.state?.phrase) closeEditor();
+    const empty = !S.project ? "Вибери «Новий проєкт», встав текст і обери стиль." : "У проєкті немає фраз.";
     prompter.render(S.project, S.state?.phrase ?? 0, S.settings.karaoke_view, empty);
     shownPhrase = S.state?.phrase ?? -1;
     $("st-n").textContent = S.project && S.state ? String(S.state.phrase + 1).padStart(2, "0") : "—";
     $("st-of").textContent = S.project ? `/ ${S.project.phrases.length}` : "/ —";
-    document.querySelectorAll<HTMLElement>("#view-seg button").forEach((b) => b.classList.toggle("is-active", b.dataset.v === S.settings.karaoke_view));
+    document.querySelectorAll<HTMLElement>("#view-seg button").forEach(b => {
+      const active = b.dataset.v === S.settings.karaoke_view;
+      b.classList.toggle("is-active", active);
+      b.setAttribute("aria-pressed", String(active));
+    });
     const st = S.style;
     ($("b-sample-ref") as HTMLButtonElement).hidden = !st?.has_reference;
     // the voice sample shows only when there is a voice that can read this language
@@ -101,7 +164,7 @@ export function initStage(nav: (view: string) => void) {
     const shown = bestTake(p, ph.idx) ?? ts[ts.length - 1] ?? null;
     setScore(shown);
     if (S.state?.mode !== "recording") {
-      setTempo(shown ? shown.metrics.rate : null);
+      setTempo(shown && !shown.recovered ? shown.metrics.rate : null);
     }
   }
 
@@ -123,7 +186,7 @@ export function initStage(nav: (view: string) => void) {
     const k = rate == null ? 0 : Math.max(-1, Math.min(1, (rate - target) / (target * 0.5)));
     ($("g-needle") as unknown as SVGLineElement).style.transform = `rotate(${k * 90}deg)`;
     const tol = tolerance();
-    $("v-rate").style.color = rate == null ? "" : Math.abs(rate - target) / target > tol ? (rate > target ? "var(--warn)" : "#7fb4ea") : "var(--good)";
+    $("v-rate").style.color = rate == null ? "" : Math.abs(rate - target) / target > tol ? (rate > target ? "var(--warn)" : "var(--accent)") : "var(--good)";
   }
 
   function drawStyleBand() {
@@ -143,7 +206,7 @@ export function initStage(nav: (view: string) => void) {
 
   function setScore(t: TakeMeta | null) {
     const ring = $("ring-fill") as unknown as SVGCircleElement;
-    if (!t) {
+    if (!t || t.recovered) {
       ring.style.strokeDashoffset = "314";
       $("v-score").textContent = "—";
       $("score-parts").innerHTML = `<span>слова —</span><span>темп —</span><span>інтонація —</span>`;
@@ -156,34 +219,10 @@ export function initStage(nav: (view: string) => void) {
     $("score-parts").innerHTML = `<span>слова ${p.words}</span><span>темп ${p.tempo}</span><span>інтонація ${p.intonation}</span>`;
   }
 
-  // ---------- timeline ----------
-  function drawTimeline() {
-    const strip = $("strip");
-    const p = S.project;
-    if (!p) {
-      strip.innerHTML = "";
-      $("tl-total").textContent = "";
-      return;
-    }
-    strip.innerHTML = p.phrases
-      .map((ph) => {
-        const ts = p.takes.filter((t) => t.phrase === ph.idx);
-        const cls = ts.some((t) => t.good) ? "good" : ts.length ? "bad" : "";
-        const cur = S.state?.phrase === ph.idx ? "cur" : "";
-        return `<button class="chip ${cls} ${cur}" style="--w:${Math.max(1, ph.est_sec).toFixed(1)}" data-i="${ph.idx}" title="${ph.idx + 1}. ${esc(ph.text)}" aria-label="Фраза ${ph.idx + 1}"></button>`;
-      })
-      .join("");
-    strip.querySelectorAll<HTMLElement>(".chip").forEach((c) => c.addEventListener("click", () => guard(api.action("goto", Number(c.dataset.i)))));
-    const total = p.phrases.reduce((s, x) => s + x.est_sec, 0);
-    const covered = p.phrases.filter((x) => bestTake(p, x.idx)).length;
-    const remSec = p.phrases.filter((x) => !bestTake(p, x.idx)).reduce((s, x) => s + x.est_sec, 0);
-    ($("b-jump-todo") as HTMLButtonElement).hidden = covered >= p.phrases.length;
-    $("tl-total").textContent = `готово ${covered} з ${p.phrases.length} · ${remSec > 0 ? `залишилось ≈ ${fmtTime(remSec)}` : `усе записано · ≈ ${fmtTime(total)}`}`;
-  }
-
   // ---------- takes of the current phrase ----------
   function drawTakes() {
     const box = $("takes");
+    $("take-count").textContent = "";
     const ph = phrase();
     const p = S.project;
     if (!p || !ph) {
@@ -193,44 +232,56 @@ export function initStage(nav: (view: string) => void) {
     }
     const best = bestTake(p, ph.idx);
     const ts = p.takes.filter((t) => t.phrase === ph.idx).slice().reverse();
+    $("take-count").textContent = String(ts.length);
     box.innerHTML = ts.length
       ? ts
           .map((t) => {
-            const why = t.good
+            if (t.missing) return `<div class="take bad"><span class="sc">${icon("info")}</span><div><div class="t-id">Файл відсутній</div><div class="t-why" title="${esc(t.file)}">${esc(t.file)}</div></div></div>`;
+            const why = t.previous_text ? "Текст змінено. Прослухай дубль перед вибором." : t.recovered
+              ? "З резервного запису · без оцінки" : t.good
               ? `${t.metrics.rate.toFixed(1)} скл/с · інтонація ${t.metrics.range_st.toFixed(0)} пт${t.metrics.repeats ? ` · вирізано повторів: ${t.metrics.repeats}` : ""}`
               : t.verdict.reasons.join(" · ");
             return `<div class="take ${t.good ? "" : "bad"} ${best?.id === t.id ? "best" : ""}">
-              <span class="sc">${t.verdict.score}</span>
-              <div><div class="t-id">Дубль ${Number(t.id.split("-t")[1])}${best?.id === t.id ? '<span class="tag good">у фінал</span>' : ""}</div><div class="t-why" title="${esc(why)}">${esc(why)}</div></div>
+              <span class="sc">${t.recovered ? icon("history") : t.verdict.score}</span>
+              <div><div class="t-id">Дубль ${Number(t.id.split("-t")[1]) || esc(t.id)}${best?.id === t.id ? '<span class="tag good">у фінал</span>' : ""}</div><div class="t-why" title="${esc(why)}">${esc(why)}</div></div>
               <div class="t-acts">
-                <button class="btn btn-ghost btn-icon" data-play="${t.id}" title="Послухати" aria-label="Послухати дубль">${icon(playingId === t.id ? "square" : "play")}</button>
-                <button class="btn btn-ghost btn-icon" data-pick="${t.id}" data-good="${best?.id === t.id ? 0 : 1}" title="${best?.id === t.id ? "Прибрати з фіналу" : "Взяти у фінал"}" aria-label="${best?.id === t.id ? "Прибрати з фіналу" : "Взяти у фінал"}">${icon(best?.id === t.id ? "x" : "check")}</button>
+                <button class="btn btn-ghost btn-icon" data-play="${esc(t.id)}" title="Послухати" aria-label="Послухати дубль">${icon(playingId === t.id ? "square" : "play")}</button>
+                <button class="btn btn-ghost btn-icon" data-pick="${esc(t.id)}" data-good="${best?.id === t.id ? 0 : 1}" title="${best?.id === t.id ? "Перемістити дубль у кошик" : "Взяти у фінал"}" aria-label="${best?.id === t.id ? "Перемістити дубль у кошик" : "Взяти у фінал"}">${icon(best?.id === t.id ? "x" : "check")}</button>
               </div>
             </div>`;
           })
           .join("")
-      : `<p class="empty">Цю фразу ще не читано.</p>`;
+      : `<div class="empty no-takes">${icon("audio-waveform")}<p>Для цієї фрази ще немає дублів</p></div>`;
     box.querySelectorAll<HTMLElement>("[data-play]").forEach((b) =>
       b.addEventListener("click", async () => {
         const id = b.dataset.play!;
         if (playingId === id) return player.stop();
-        const bytes = await guard(api.takeAudio(id));
-        if (!bytes) return;
+        if (S.state?.mode === "recording" || countdownTimer != null) return;
+        const audio = await player.playRequest(() => api.takeAudio(p.dir, id), "audio/wav", () => { playingId = ""; drawTakes(); });
+        if (!audio) return;
         playingId = id;
-        player.playBytes(bytes, "audio/wav", () => { playingId = ""; drawTakes(); });
         drawTakes();
       }),
     );
     box.querySelectorAll<HTMLElement>("[data-pick]").forEach((b) =>
       b.addEventListener("click", async () => {
-        const pr = await guard(api.setTakeGood(b.dataset.pick!, b.dataset.good === "1"));
-        if (pr) {
+        const pr = await guard(api.setTakeGood(p.dir, b.dataset.pick!, b.dataset.good === "1"));
+        if (pr && pr.dir === S.state?.project_dir) {
           S.project = pr;
           refresh("project");
         }
       }),
     );
     drawFinal();
+    syncAudioControls();
+  }
+
+  function syncAudioControls() {
+    const blocked = S.state?.mode === "recording" || !!S.state?.exporting || countdownTimer != null;
+    document.querySelectorAll<HTMLButtonElement>("#b-sample-tts, #b-sample-ref, #takes [data-play], #b-final-play").forEach(b => {
+      b.disabled = blocked;
+    });
+    document.querySelectorAll<HTMLButtonElement>("#takes [data-pick]").forEach(b => { b.disabled = !acceptsChanges(); });
   }
 
   function drawFinal() {
@@ -243,7 +294,7 @@ export function initStage(nav: (view: string) => void) {
     const metaInfo = lastExport
       ? `${fmtTime(lastExport.seconds)}${lastExport.lufs != null ? ` · ${lastExport.lufs.toFixed(1)} LUFS` : ""}`
       : p.dir;
-    const hasSrt = !!lastExport?.srt_path || S.settings.export.write_srt;
+    const hasSrt = p.final_srt ?? !!lastExport?.srt_path;
     box.innerHTML = `<div class="final-row">
       <button class="btn btn-icon" id="b-final-play" aria-label="Послухати final.wav">${icon(playingId === "final" ? "square" : "play")}</button>
       <div class="f-meta"><b>final.wav</b><small title="${esc(p.dir)}">${esc(metaInfo)}</small></div>
@@ -253,21 +304,22 @@ export function initStage(nav: (view: string) => void) {
         <button class="btn btn-ghost btn-icon" id="b-final-open" title="Показати в папці" aria-label="Показати в папці">${icon("folder-open")}</button>
       </div>
     </div>`;
+    syncAudioControls();
     $("b-final-play").addEventListener("click", async () => {
       if (playingId === "final") return player.stop();
-      const bytes = await guard(api.finalAudio());
-      if (!bytes) return;
+      if (S.state?.mode === "recording" || countdownTimer != null) return;
+      const audio = await player.playRequest(() => api.finalAudio(p.dir), "audio/wav", () => { playingId = ""; drawFinal(); });
+      if (!audio) return;
       playingId = "final";
-      player.playBytes(bytes, "audio/wav", () => { playingId = ""; drawFinal(); });
       drawFinal();
     });
     $("b-final-save").addEventListener("click", async () => {
       const dest = await save({ defaultPath: `${p.name}-final.wav`, filters: [{ name: "WAV аудіо", extensions: ["wav"] }] });
-      if (typeof dest === "string" && (await guard(api.saveFinalCopy(dest).then(() => true)))) toast("Копію final.wav збережено", "ok");
+      if (typeof dest === "string" && (await guard(api.saveOutputCopy(p.dir, dest, false).then(() => true)))) toast("Копію final.wav збережено", "ok");
     });
     $("b-final-srt")?.addEventListener("click", async () => {
       const dest = await save({ defaultPath: `${p.name}.srt`, filters: [{ name: "Субтитри SRT", extensions: ["srt"] }] });
-      if (typeof dest === "string" && (await guard(api.saveSrtCopy(dest).then(() => true)))) toast("Субтитри .srt збережено", "ok");
+      if (typeof dest === "string" && (await guard(api.saveOutputCopy(p.dir, dest, true).then(() => true)))) toast("Субтитри .srt збережено", "ok");
     });
     $("b-final-open").addEventListener("click", () => guard(api.reveal(`${p.dir}/final.wav`)));
   }
@@ -279,30 +331,50 @@ export function initStage(nav: (view: string) => void) {
     document.body.classList.toggle("is-rec", mode === "recording");
     document.body.classList.toggle("is-paused", mode === "paused");
     ribbon.setHot(mode === "recording");
-    $("onair-label").textContent = mode === "recording" ? "В ефірі" : mode === "paused" ? "Пауза" : "Тиша";
-    $("b-rec-label").textContent = mode === "idle" ? "Запис" : "Стоп";
-    $("b-rec").setAttribute("aria-label", mode === "idle" ? "Почати запис" : "Зупинити запис");
+    const idle = mode === "idle";
+    const busy = !acceptsChanges();
+    if (busy) rehearsal.stop();
+    const ready = !!S.state?.ready;
+    $("onair-label").textContent = rehearsal.running ? "Репетиція" : !idle ? (mode === "recording" ? "Запис" : "Пауза") : S.state?.exporting ? "Експорт" : ready ? "Готово" : S.state?.loading_model ? "Завантаження" : "Без моделі";
+    $("onair").classList.toggle("ready", ready);
+    $("b-rec-label").textContent = idle ? countdownTimer != null ? "Скасувати" : "Запис" : "Стоп";
+    $("b-rec").setAttribute("aria-label", idle ? countdownTimer != null ? "Скасувати відлік" : "Почати запис" : "Стоп · Зупинити запис");
     $("b-pause").querySelector("b")!.textContent = mode === "paused" ? "Продовжити" : "Пауза";
-    for (const id of ["b-pause", "b-rollback", "b-good"]) ($(id) as HTMLButtonElement).disabled = mode === "idle";
-    for (const id of ["b-prev", "b-next"]) ($(id) as HTMLButtonElement).disabled = !S.project;
-    ($("b-rec") as HTMLButtonElement).disabled = !S.project;
-    ($("b-export") as HTMLButtonElement).disabled = !S.project || mode !== "idle";
-    ($("b-edit-phrase") as HTMLButtonElement).disabled = !S.project || mode !== "idle";
-    ($("st-style") as HTMLSelectElement).disabled = !S.project || mode !== "idle";
-    if (mode !== "idle") closeEditor();
+    $("b-pause").querySelector(".ic-wrap")!.innerHTML = icon(mode === "paused" ? "play" : "pause");
+    for (const id of ["b-pause", "b-good"]) $<HTMLButtonElement>(id).disabled = idle;
+    $("b-good").hidden = idle;
+    $("b-rehearse").hidden = !idle;
+    $<HTMLButtonElement>("b-rehearse").disabled = busy || countdownTimer != null;
+    $<HTMLButtonElement>("b-rollback").disabled = mode !== "recording";
+    $<HTMLButtonElement>("b-prev").disabled = !S.project || !S.state?.phrase;
+    $<HTMLButtonElement>("b-next").disabled = !S.project || (S.state?.phrase ?? 0) >= S.project.phrases.length - 1;
+    $<HTMLButtonElement>("b-rec").disabled = !S.project || (idle && (busy || !!S.state?.loading_model));
+    $<HTMLButtonElement>("b-export").disabled = !S.project || busy || !S.project.takes.some(eligible);
+    for (const id of ["b-edit-phrase", "st-style", "st-lang"]) $<HTMLButtonElement>(id).disabled = !S.project || busy;
+    syncAudioControls();
+    if (!idle) closeEditor();
     $("tr-pending").hidden = !(S.state?.pending ?? 0);
-    $("rail-rec").hidden = mode === "idle";
-    if (mode === "recording" && shownMode === "idle") {
-      recAccumMs = 0;
-      recResumeAt = performance.now();
-      pitch.reset();
-      setScore(null);
-    } else if (mode === "paused" && shownMode === "recording") {
-      recAccumMs += performance.now() - recResumeAt;
-    } else if (mode === "recording" && shownMode === "paused") {
-      recResumeAt = performance.now();
-    } else if (mode === "idle") {
-      recAccumMs = 0;
+    $("rail-rec").hidden = idle;
+    if (mode === "recording" && mode !== shownMode) {
+      player.stop();
+      if (shownMode !== "paused") {
+        clockValue = 0;
+        pitch.reset();
+        setScore(null);
+        setTempo(null);
+      }
+    }
+    if (mode !== "recording" && shownMode === "recording") {
+      prompter.reset();
+      syncPhraseMeters();
+    }
+    if (!S.state?.device) {
+      $("v-db").textContent = "—";
+      $("v-f0").textContent = "—";
+      $("vu-fill").style.width = "0";
+      $("vu-fill").parentElement?.setAttribute("aria-valuenow", "-60");
+      $("vu-peak").style.left = "0";
+      $("clip").classList.remove("on");
     }
     shownMode = mode;
   }
@@ -315,56 +387,6 @@ export function initStage(nav: (view: string) => void) {
     $("k-prev").innerHTML = kbd(h.prev);
     $("k-next").innerHTML = kbd(h.next);
     $("k-good").innerHTML = kbd(h.good);
-  }
-
-  function drawOnboard() {
-    const box = $("onboard");
-    const ready = !!S.state?.ready;
-    const mic = !!S.state?.device;
-    if (S.project) {
-      box.hidden = true;
-      $("stage-grid").hidden = false;
-      return;
-    }
-    box.hidden = false;
-    box.innerHTML = `<div class="onboard-grid">
-      <div class="onboard-copy">
-        <span class="onboard-eyebrow">Studio Stage · Local AI</span>
-        <h3>Три кроки до чистого дубля</h3>
-        <p>Далі все на гарячих клавішах: читаєш текст, а VoxTake сам відкочує на початок фрази, обирає кращі дублі й збирає ефірний фінал.</p>
-        <div class="steps">
-          <button class="step ${ready ? "done" : ""}" data-go="models"><span class="num">${ready ? "✓" : "1"}</span><b>Розпізнавання</b><small>${ready ? esc(S.state!.engine) : "Встанови модель Whisper або додай ключ хмари"}</small></button>
-          <button class="step ${mic ? "done" : ""}" data-go="settings"><span class="num">${mic ? "✓" : "2"}</span><b>Мікрофон</b><small>${mic ? esc(S.state!.device!) : "Обери мікрофон і перевір рівень"}</small></button>
-          <button class="step" data-go="script"><span class="num">3</span><b>Текст</b><small>Встав текст, обери стиль і створи проєкт</small></button>
-        </div>
-      </div>
-      <div class="onboard-visual" aria-hidden="true">
-        <div class="onboard-halo"></div>
-        <img class="onboard-mic" src="${studioMicUrl}" alt="" decoding="async" />
-      </div>
-    </div>`;
-    box.querySelectorAll<HTMLElement>(".step").forEach((b) => b.addEventListener("click", () => nav(b.dataset.go!)));
-    const micEl = box.querySelector<HTMLElement>(".onboard-mic");
-    const haloEl = box.querySelector<HTMLElement>(".onboard-halo");
-    if (micEl && haloEl && !matchMedia("(prefers-reduced-motion: reduce)").matches && !(box as any)._parallaxBound) {
-      (box as any)._parallaxBound = true;
-      box.addEventListener("mousemove", (e: MouseEvent) => {
-        const m = box.querySelector<HTMLElement>(".onboard-mic");
-        const h = box.querySelector<HTMLElement>(".onboard-halo");
-        if (!m || !h) return;
-        const r = box.getBoundingClientRect();
-        const nx = (e.clientX - r.left) / Math.max(1, r.width) - 0.5;
-        const ny = (e.clientY - r.top) / Math.max(1, r.height) - 0.5;
-        m.style.transform = `translate3d(${(nx * -12).toFixed(1)}px, ${(ny * -8).toFixed(1)}px, 0)`;
-        h.style.transform = `translate3d(${(nx * 14).toFixed(1)}px, ${(ny * 10).toFixed(1)}px, 0)`;
-      });
-      box.addEventListener("mouseleave", () => {
-        const m = box.querySelector<HTMLElement>(".onboard-mic");
-        const h = box.querySelector<HTMLElement>(".onboard-halo");
-        if (m) m.style.transform = "";
-        if (h) h.style.transform = "";
-      });
-    }
   }
 
   function drawTickBtn() {
@@ -394,34 +416,43 @@ export function initStage(nav: (view: string) => void) {
     $("vu-fill").style.width = `${Math.max(0, Math.min(100, ((m.db + 60) / 60) * 100))}%`;
     $("vu-peak").style.left = `${Math.max(0, Math.min(100, ((m.peak_db + 60) / 60) * 100))}%`;
     $("v-db").textContent = m.db > -90 ? m.db.toFixed(0) : "—";
-    $("clip").classList.toggle("on", m.clip);
+    $("vu-fill").parentElement?.setAttribute("aria-valuenow", String(Math.max(-60, Math.min(0, Math.round(m.db)))));
+    if (m.clip) clipUntil = performance.now() + 1200;
+    $("clip").classList.toggle("on", performance.now() < clipUntil);
+    const homeLevel = document.querySelector<HTMLElement>("#home-level i");
+    if (homeLevel) homeLevel.style.width = $("vu-fill").style.width;
     $("v-f0").textContent = m.f0 ? m.f0.toFixed(0) : "—";
     const p = phrase();
     if (p && rec && S.state?.take_started != null && S.style) prompter.setRunner(p, S.clock - S.state.take_started, S.style.tempo.syllables_per_sec);
-    if (S.state?.mode === "recording") $("rail-rec-time").textContent = clock((recAccumMs + (performance.now() - recResumeAt)) / 1000);
-    else if (S.state?.mode === "paused") $("rail-rec-time").textContent = clock(recAccumMs / 1000);
+    if (rec) clockValue = m.t;
+    $("rail-rec-time").textContent = $("rec-time").textContent = clock(clockValue);
   });
 
   on<Progress>("progress", (p) => {
-    if (p.phrase !== S.state?.phrase) return;
+    if (S.state?.mode !== "recording" || p.phrase !== S.state?.phrase) return;
     prompter.setMatched(p.phrase, p.matched);
     if (p.rate != null) setTempo(p.rate);
   });
 
-  on<TakeMeta>("take", (t) => {
+  on<TakeMeta & { project_dir: string }>("take", ({ project_dir, ...t }) => {
     const p = S.project;
-    if (!p) return;
+    if (!p || p.dir !== project_dir) return;
+    if (t.forced) for (const x of p.takes) { if (x.phrase === t.phrase) x.forced = false; }
     const i = p.takes.findIndex((x) => x.id === t.id);
     if (i >= 0) p.takes[i] = t;
     else p.takes.push(t);
-    setScore(t);
-    setTempo(t.metrics.rate);
+    if (t.good || i >= 0) p.final_file = null;
+    if (t.phrase === S.state?.phrase) {
+      setScore(t);
+      setTempo(t.metrics.rate);
+    }
     drawTimeline();
     drawTakes();
   });
 
   on<Rollback>("rollback", (r) => {
     flash(r.manual ? "Відкат: читай фразу ще раз" : `Ще раз: ${r.reasons.join(" · ")}`);
+    prompter.reset();
     prompter.flashBack();
   });
 
@@ -435,13 +466,21 @@ export function initStage(nav: (view: string) => void) {
       drawPrompter();
       drawTimeline();
       drawTakes();
-    } else if (S.state?.take_started == null) {
+    } else if (S.state?.take_started == null && !rehearsal.running) {
       prompter.clearRunner();
     }
   });
   listen("project", () => {
     const nextDir = S.project?.dir ?? null;
     if (nextDir !== lastProjectDir) {
+      player.stop();
+      prompter.reset();
+      closeEditor();
+      cancelPreview();
+      toggleFocus(false);
+      clockValue = 0;
+      $("rec-time").textContent = "00:00";
+      pitch.reset();
       lastExport = null;
       lastProjectDir = nextDir;
     }
@@ -450,18 +489,34 @@ export function initStage(nav: (view: string) => void) {
   listen("settings", () => { drawKeys(); drawTickBtn(); drawPrompter(); drawStyleBand(); });
   listen("styles", () => { drawPrompter(); drawStyleBand(); });
 
+  async function sendRecord(action: string) {
+    if (recBusy) return;
+    recBusy = true;
+    if (S.state?.mode === "idle") player.stop();
+    try { await guard(api.action(action)); }
+    finally { recBusy = false; }
+  }
+
   function toggleRec() {
-    if (!S.project) return;
+    if (!S.project || recBusy || editingOpen || $<HTMLButtonElement>("b-rec").disabled) return;
+    rehearsal.stop();
     if (countdownTimer != null) {
       cancelCountdown();
       return;
     }
+    if (S.state?.mode === "idle" && !S.state.ready) {
+      nav("models");
+      toast("Вибери локальну модель або під’єднай хмарний сервіс", "info");
+      return;
+    }
     const sec = S.settings.countdown_sec || 0;
     if ((S.state?.mode ?? "idle") === "idle" && sec > 0) {
-      if (!S.state?.ready) {
-        guard(api.action("start"));
-        return;
-      }
+      const dir = S.project.dir;
+      player.stop();
+      document.body.classList.add("counting");
+      $("b-rec-label").textContent = "Скасувати";
+      $("b-rec").setAttribute("aria-label", "Скасувати відлік");
+      $<HTMLButtonElement>("b-rehearse").disabled = true;
       let left = sec;
       const ov = $("countdown-overlay");
       ov.hidden = false;
@@ -471,7 +526,7 @@ export function initStage(nav: (view: string) => void) {
         left -= 1;
         if (left <= 0) {
           cancelCountdown();
-          guard(api.action("start"));
+          if (dir === S.project?.dir && acceptsChanges()) void sendRecord("start");
         } else {
           ov.textContent = String(left);
           api.playTick().catch(() => {});
@@ -479,15 +534,13 @@ export function initStage(nav: (view: string) => void) {
       }, 1000);
       return;
     }
-    guard(api.action("toggle"));
+    void sendRecord("toggle");
   }
-
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && countdownTimer != null) cancelCountdown();
-  });
 
   // ---------- controls ----------
   $("b-rec").addEventListener("click", toggleRec);
+  $("b-rehearse").addEventListener("click", toggleRehearsal);
+  on("window-hidden", () => { cancelPreview(); player.stop(); });
   $("b-pause").addEventListener("click", () => guard(api.action("pause")));
   $("b-rollback").addEventListener("click", () => guard(api.action("rollback")));
   $("b-prev").addEventListener("click", () => guard(api.action("prev")));
@@ -502,51 +555,62 @@ export function initStage(nav: (view: string) => void) {
   document.querySelectorAll<HTMLElement>("#view-seg button").forEach((b) => b.addEventListener("click", () => guard(saveSettings({ karaoke_view: b.dataset.v as any }))));
   ($("st-lang") as HTMLSelectElement).innerHTML = LANGS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("");
   $("st-lang").addEventListener("change", async (e) => {
-    const p = await guard(api.setProjectLanguage((e.target as HTMLSelectElement).value));
-    if (p && S.project) {
+    if (!S.project) return;
+    const p = await guard(api.setProjectLanguage(S.project.dir, (e.target as HTMLSelectElement).value));
+    if (p && p.dir === S.project?.dir && p.dir === S.state?.project_dir) {
       S.project.language = p.language;
       toast("Мову проєкту змінено", "ok");
-    }
+    } else drawPrompter();
   });
   $("st-style").addEventListener("change", async (e) => {
     const sid = (e.target as HTMLSelectElement).value;
-    const p = await guard(api.setProjectStyle(sid));
-    if (p && S.project) {
+    if (!S.project) return;
+    const p = await guard(api.setProjectStyle(S.project.dir, sid));
+    if (p && p.dir === S.project?.dir && p.dir === S.state?.project_dir) {
       S.project = p;
       syncStyle();
       applyStyleTheme(S.style);
       drawAll();
       toast(`Стиль проєкту змінено на «${S.style?.name ?? sid}»`, "ok");
-    }
+    } else drawPrompter();
   });
   $("b-edit-phrase").addEventListener("click", () => (editingOpen ? closeEditor() : openEditor(false)));
   $("pe-cancel").addEventListener("click", closeEditor);
   $("pe-save").addEventListener("click", async () => {
     const ph = phrase();
+    const dir = S.project?.dir;
+    if (!editingOpen || !dir || ph?.idx !== editPhrase) return;
     const txt = ($("pe-text") as HTMLTextAreaElement).value.trim();
     if (!ph || !txt) return toast("Введи текст фрази");
-    const pr = editInsertMode
-      ? await guard(api.insertPhrase(ph.idx, txt))
-      : await guard(api.updatePhrase(ph.idx, txt));
-    if (!pr) return;
+    const inserted = editInsertMode;
+    const saveButton = $<HTMLButtonElement>("pe-save");
+    saveButton.disabled = true;
+    const pr = inserted
+      ? await guard(api.insertPhrase(dir, ph.idx, txt))
+      : await guard(api.updatePhrase(dir, ph.idx, txt));
+    saveButton.disabled = false;
+    if (!pr || pr.dir !== S.state?.project_dir) return;
     S.project = pr;
-    if (editInsertMode) S.state = await api.state();
+    if (inserted) S.state = await api.state();
     closeEditor();
     drawAll();
-    toast(editInsertMode ? "Фразу додано" : "Фразу оновлено", "ok");
+    toast(inserted ? "Фразу додано" : "Фразу оновлено", "ok");
   });
   $("pe-add").addEventListener("click", () => openEditor(true));
   $("pe-del").addEventListener("click", async () => {
     const ph = phrase();
     if (!S.project || !ph) return;
-    if (!(await ask("Видалити цю фразу та її дублі з проєкту?", { title: "VoxTake", kind: "warning", okLabel: "Видалити", cancelLabel: "Скасувати" }))) return;
-    const pr = await guard(api.deletePhrase(ph.idx));
-    if (!pr) return;
+    const dir = S.project.dir;
+    if (!await ask("Фраза зникне зі сценарію й експорту. Текст і дублі можна буде повернути через «Архів фраз» біля пошуку.", { title: "Перенести фразу в архів?", okLabel: "В архів", cancelLabel: "Скасувати" })) return;
+    player.stop();
+    const pr = await guard(api.archivePhrase(dir, ph.idx));
+    if (!pr || pr.dir !== S.state?.project_dir) return;
     S.project = pr;
     S.state = await api.state();
     closeEditor();
     drawAll();
-    toast("Фразу видалено", "ok");
+    toggleFocus(false);
+    toast("Фразу з дублями перенесено в архів", "ok");
   });
   $("pe-text").addEventListener("keydown", (e) => {
     if (e.key === "Escape") { e.preventDefault(); closeEditor(); }
@@ -558,35 +622,35 @@ export function initStage(nav: (view: string) => void) {
   });
   $("b-sample-tts").addEventListener("click", () => {
     const p = phrase();
-    if (p) player.sampleTts(p.text, S.style, S.project?.language ?? S.settings.language, S.settings);
+    if (p && countdownTimer == null) player.sampleTts(p.text, S.style, S.project?.language ?? S.settings.language, S.settings);
   });
   $("b-sample-ref").addEventListener("click", () => {
     const p = phrase();
-    if (p && S.style) player.sampleRef(S.style, p.est_sec);
+    if (p && S.style && countdownTimer == null) player.sampleRef(S.style, p.est_sec);
   });
-  $("b-export").addEventListener("click", async () => {
-    const p = S.project;
-    if (!p) return;
-    const missing = p.phrases.filter((x) => !bestTake(p, x.idx)).length;
-    if (missing === p.phrases.length) return toast("Ще немає жодного хорошого дубля");
-    if (missing && !(await ask(`Без хорошого дубля ще ${missing} з ${p.phrases.length} фраз. Зібрати файл без них?`, { title: "VoxTake", kind: "warning", okLabel: "Зібрати", cancelLabel: "Скасувати" }))) return;
-    const b = $("b-export") as HTMLButtonElement;
-    const label = b.querySelector("span:last-child")!;
-    b.disabled = true;
-    label.textContent = "Збираю…";
-    const r = await guard(api.exportProject());
-    b.disabled = false;
-    label.textContent = "Зібрати final.wav";
-    if (!r) return;
-    lastExport = r;
-    p.final_file = "final.wav";
-    drawFinal();
-    const extra = [r.lufs != null ? `${r.lufs.toFixed(1)} LUFS` : "", r.srt_path ? "+ final.srt" : ""].filter(Boolean).join(" · ");
-    toast(`final.wav готовий: ${fmtTime(r.seconds)}${extra ? ` (${extra})` : ""} · ${r.steps.join(", ")}`, "ok", 6500);
+  $("b-export").addEventListener("click", () => {
+    cancelPreview();
+    openExport(result => {
+      lastExport = result;
+      if (S.project) {
+        S.project.final_file = "final.wav";
+        S.project.final_srt = !!result.srt_path;
+      }
+      drawFinal();
+    });
   });
-
   player.onVoices(drawPrompter);
   drawKeys();
   drawAll();
-  return { drawAll, toggleRec };
+  return {
+    toggleRec, toggleFocus, toggleRehearsal, cancelPreview, escapePreview,
+    search() { toggleFocus(false); map.search(); },
+    show() { drawOnboard(true); prompter.fit(); drawTimeline(true); },
+    leave() {
+      toggleFocus(false);
+      cancelPreview();
+      player.stop();
+      if (!S.project) void guard(api.micOff());
+    },
+  };
 }

@@ -37,7 +37,7 @@ impl Default for Rules {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Hotkeys {
     pub start_stop: String,
@@ -161,6 +161,8 @@ pub struct Settings {
     pub language: String,
     pub stt_model: String,
     pub input_device: Option<String>,
+    /// Keep a live level meter while an open project is idle. Off until requested.
+    pub preview_mic: bool,
     pub projects_dir: PathBuf,
     pub rules: Rules,
     pub hotkeys: Hotkeys,
@@ -188,8 +190,9 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             language: "auto".into(),
-            stt_model: "small".into(),
+            stt_model: initial_model(&models_dir()).into(),
             input_device: None,
+            preview_mic: false,
             projects_dir: match home() {
                 Some(h) => h.join("projects"),
                 None => dirs::document_dir().unwrap_or_else(|| PathBuf::from(".")).join("VoxTake"),
@@ -199,7 +202,7 @@ impl Default for Settings {
             karaoke_view: "teleprompter".into(),
             trash_days: 7,
             tick_sound: true,
-            style_id: "dammer-true-crime".into(),
+            style_id: crate::style::DEFAULT_STYLE.into(),
             stt_engine: "local".into(),
             cloud: Default::default(),
             use_gpu: true,
@@ -217,7 +220,27 @@ impl Default for Settings {
 /// VOXTAKE_HOME moves settings, data and the default projects folder into one place
 /// (a second copy of the app for testing, a portable install).
 fn home() -> Option<PathBuf> {
-    std::env::var_os("VOXTAKE_HOME").filter(|v| !v.is_empty()).map(PathBuf::from)
+    if let Some(h) = std::env::var_os("VOXTAKE_HOME").filter(|v| !v.is_empty()) {
+        return std::path::absolute(h).ok();
+    }
+    let exe = std::env::current_exe().ok()?;
+    let root = exe.parent()?;
+    root.join("VoxTake.portable").is_file().then(|| root.to_owned())
+}
+
+pub fn portable() -> bool {
+    home().is_some()
+}
+
+fn initial_model(dir: &Path) -> &'static str {
+    let installed = |id| crate::stt::model_identity(id).is_some_and(|(len, _)| {
+        crate::stt::model_path(dir, id).metadata().is_ok_and(|m| m.is_file() && m.len() == len)
+    });
+    if !installed("small") && installed("small-q5_1") {
+        "small-q5_1"
+    } else {
+        "small"
+    }
 }
 
 pub fn config_dir() -> PathBuf {
@@ -250,32 +273,140 @@ fn file() -> PathBuf {
     config_dir().join("settings.json")
 }
 
-pub fn load() -> Settings {
-    std::fs::read_to_string(file())
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+fn read_settings(path: &Path) -> anyhow::Result<Settings> {
+    match std::fs::read_to_string(path) {
+        Ok(raw) => Ok(serde_json::from_str(raw.trim_start_matches('\u{feff}'))?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+pub fn load() -> anyhow::Result<Settings> {
+    let mut value = read_settings(&file())?;
+    if let Some(root) = home() {
+        map_paths(&mut value, |p| root.join(p));
+    }
+    Ok(value)
+}
+
+fn map_paths(value: &mut Settings, convert: impl Fn(&Path) -> PathBuf) {
+    value.projects_dir = convert(&value.projects_dir);
+    if let Some(track) = &mut value.monitor.music {
+        *track = convert(track);
+    }
+}
+
+fn for_storage(s: &Settings, root: Option<&Path>) -> Settings {
+    let mut stored = s.clone();
+    if let Some(root) = root {
+        map_paths(&mut stored, |p| p.strip_prefix(root).unwrap_or(p).to_owned());
+    }
+    stored
 }
 
 pub fn save(s: &Settings) -> anyhow::Result<()> {
     std::fs::create_dir_all(config_dir())?;
-    write_atomic(&file(), &serde_json::to_vec_pretty(s)?)
+    save_at(&file(), &for_storage(s, home().as_deref()))
+}
+
+fn save_at(path: &Path, settings: &Settings) -> anyhow::Result<()> {
+    // Keep an unreadable user profile as-is until a new settings change is
+    // explicitly saved, then preserve its exact bytes before replacing it.
+    if read_settings(path).is_err() {
+        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S-%9f");
+        let backup = path.with_file_name(format!("settings-{stamp}.bak"));
+        anyhow::ensure!(!backup.exists(), "Резервна копія налаштувань уже існує");
+        write_atomic(&backup, &std::fs::read(path)?)?;
+    }
+    write_atomic(path, &serde_json::to_vec_pretty(settings)?)
+}
+
+pub fn read_draft(dir: &Path) -> anyhow::Result<Option<String>> {
+    match std::fs::read_to_string(dir.join("draft.json")) {
+        Ok(raw) => Ok(Some(raw)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+pub fn store_draft(dir: &Path, value: Option<&str>) -> anyhow::Result<()> {
+    let path = dir.join("draft.json");
+    if let Some(raw) = value {
+        let draft: serde_json::Value = serde_json::from_str(raw)?;
+        anyhow::ensure!(draft["text"].is_string(), "У чернетці немає тексту");
+        std::fs::create_dir_all(dir)?;
+        write_atomic(&path, raw.as_bytes())?;
+    } else if let Err(e) = std::fs::remove_file(path)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(e.into());
+    }
+    Ok(())
 }
 
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    static SEQ: AtomicUsize = AtomicUsize::new(0);
-    let n = SEQ.fetch_add(1, Ordering::Relaxed);
-    let fname = path.file_name().and_then(|x| x.to_str()).unwrap_or("file");
-    let tmp = path.with_file_name(format!("{fname}.tmp-{}-{n}", std::process::id()));
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path)?;
+    use std::io::Write;
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or_else(|| Path::new(".")))?;
+    tmp.write_all(bytes)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path)?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_settings_are_preserved_before_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        assert!(read_settings(&file).is_ok());
+        let broken = b"{\xFF";
+        std::fs::write(&file, broken).unwrap();
+        assert!(read_settings(&file).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), broken);
+        let value = Settings { trash_days: 0, ..Settings::default() };
+        save_at(&file, &value).unwrap();
+        save_at(&file, &value).unwrap();
+        let backups: Vec<_> = std::fs::read_dir(dir.path()).unwrap().flatten()
+            .filter(|f| f.path().extension().is_some_and(|ext| ext == "bak")).collect();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(std::fs::read(backups[0].path()).unwrap(), broken);
+        assert_eq!(read_settings(&file).unwrap().trash_days, 0);
+    }
+
+    #[test]
+    fn portable_paths_follow_the_folder_but_external_files_stay_put() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("old");
+        let moved = tmp.path().join("new");
+        let mut s = Settings { projects_dir: root.join("projects"), ..Settings::default() };
+        s.monitor.music = Some(tmp.path().join("external.wav"));
+        let mut saved = for_storage(&s, Some(&root));
+        assert_eq!(saved.projects_dir, Path::new("projects"));
+        map_paths(&mut saved, |p| moved.join(p));
+        assert_eq!(saved.projects_dir, moved.join("projects"));
+        assert_eq!(saved.monitor.music, s.monitor.music);
+        assert_eq!(for_storage(&s, None).projects_dir, s.projects_dir);
+    }
+
+    #[test]
+    fn portable_profile_keeps_draft_and_detects_bundled_model() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("config");
+        assert_eq!(initial_model(&dir), "small");
+        assert!(read_draft(&dir).unwrap().is_none());
+        let text = r#"{"text":"Місто \n над Дніпром.","language":"uk"}"#;
+        store_draft(&dir, Some(text)).unwrap();
+        assert!(store_draft(&dir, Some("{}")).is_err());
+        assert_eq!(read_draft(&dir).unwrap().as_deref(), Some(text));
+        store_draft(&dir, None).unwrap();
+        store_draft(&dir, None).unwrap();
+        assert!(read_draft(&dir).unwrap().is_none());
+        std::fs::write(dir.join("ggml-small-q5_1.bin"), []).unwrap();
+        assert_eq!(initial_model(&dir), "small");
+    }
 
     #[test]
     fn old_settings_json_deserializes_with_defaults() {

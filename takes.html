@@ -4,9 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>VoxTake — дублі</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,600&display=swap" rel="stylesheet" />
+    <link rel="icon" href="/src/assets/voxtake.svg" type="image/svg+xml" />
     <script type="module" src="/src/takes.ts"></script>
   </head>
   <body class="tk-body">
@@ -23,20 +21,27 @@
       </div>
     </header>
     <div class="tk-head">
-      <div><h2 id="tk-title">Немає проєкту</h2><div class="sub" id="tk-sub"></div></div>
+      <div class="tk-heading">
+        <div><h2 id="tk-title">Немає проєкту</h2><div class="sub" id="tk-sub"></div></div>
+        <button class="btn" id="tk-recover"><i data-ic="history"></i>Резервні записи</button>
+      </div>
       <div class="acts">
         <label class="search search-sm"><i data-ic="search"></i><input type="search" id="tk-search" placeholder="Знайти фразу…" aria-label="Знайти фразу" /></label>
         <div class="seg" id="tk-filter" role="group" aria-label="Які фрази показувати">
           <button data-f="all" class="is-active">Усі фрази</button>
-          <button data-f="todo">Без хорошого дубля</button>
-          <button data-f="multi">Де є вибір</button>
+          <button data-f="todo">До запису</button>
+          <button data-f="multi">Кілька дублів</button>
+          <button data-f="trash">Кошик</button>
         </div>
         <button class="btn btn-sm" id="tk-speed" title="Швидкість відтворення">1×</button>
-        <button class="btn btn-ghost btn-danger" id="tk-trash" title="Видалити всі погані дублі з кошика"><i data-ic="eraser"></i><span>Очистити кошик</span></button>
-        <button class="btn" id="tk-final"><i data-ic="play"></i><span>final.wav</span></button>
-        <button class="btn btn-solid" id="tk-export"><i data-ic="download"></i><span>Зібрати final.wav</span></button>
+        <button class="btn btn-ghost btn-danger" id="tk-trash" title="Назавжди видалити дублі з кошика"><i data-ic="eraser"></i><span>Очистити кошик</span></button>
+        <button class="btn" id="tk-final" title="Відтворити final.wav" aria-label="Відтворити final.wav"><i data-ic="play"></i><span>final.wav</span></button>
+        <button class="btn btn-solid" id="tk-export"><i data-ic="download"></i><span>Експорт</span></button>
       </div>
     </div>
     <div class="tk-list" id="tk-list"></div>
+    <dialog class="studio-dialog" id="export-dialog" aria-labelledby="export-heading"></dialog>
+    <dialog class="studio-dialog" id="recover-dialog" aria-labelledby="recover-heading"></dialog>
+    <dialog class="studio-dialog" id="trim-dialog" aria-labelledby="trim-heading"></dialog>
   </body>
 </html>

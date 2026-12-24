@@ -14,6 +14,7 @@ pub struct ModelInfo {
     pub size_mb: u32,
     pub note: &'static str,
     pub installed: bool,
+    pub incomplete: bool,
 }
 
 pub const CATALOG: &[(&str, &str, u32, &str)] = &[
@@ -51,55 +52,115 @@ pub fn delete_model_files(dir: &Path, id: &str) -> Result<()> {
 pub fn list_models(dir: &Path) -> Vec<ModelInfo> {
     CATALOG
         .iter()
-        .map(|(id, name, size, note)| ModelInfo {
-            id,
-            name,
-            size_mb: *size,
-            note,
-            installed: model_path(dir, id).exists(),
+        .map(|(id, name, size, note)| {
+            let file = model_path(dir, id).metadata().ok().filter(|m| m.is_file());
+            let installed = file.as_ref().is_some_and(|m| model_identity(id).is_some_and(|(len, _)| m.len() == len));
+            ModelInfo { id, name, size_mb: *size, note, installed, incomplete: file.is_some() && !installed }
         })
         .collect()
 }
 
-pub fn model_url(id: &str) -> String {
-    format!("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-{id}.bin")
+// Pinned to the same repository revision as the download URL. SHA-256 values
+// and exact lengths come from the upstream LFS manifest (?blobs=true).
+const MODEL_REVISION: &str = "5359861c739e955e79d9a303bcbc70fb988958b1";
+
+pub fn model_identity(id: &str) -> Option<(u64, &'static str)> {
+    Some(match id {
+        "base-q5_1" => (59_707_625, "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898"),
+        "base" => (147_951_465, "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"),
+        "large-v3-turbo-q5_0" => (574_041_195, "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"),
+        "large-v3-turbo" => (1_624_555_275, "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69"),
+        "large-v3" => (3_095_033_483, "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2"),
+        "medium-q5_0" => (539_212_467, "19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f"),
+        "medium" => (1_533_763_059, "6c14d5adee5f86394037b4e4e8b59f1673b6cee10e3cf0b11bbdbee79c156208"),
+        "small-q5_1" => (190_085_487, "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb"),
+        "small" => (487_601_967, "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b"),
+        "tiny" => (77_691_713, "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21"),
+        _ => return None,
+    })
 }
 
-/// Download a model to `<dir>/ggml-<id>.bin`, reporting (done, total) bytes.
+pub fn model_url(id: &str) -> String {
+    format!("https://huggingface.co/ggerganov/whisper.cpp/resolve/{MODEL_REVISION}/ggml-{id}.bin")
+}
+
+fn verify_model(id: &str, bytes: u64, hash: &str) -> Result<()> {
+    let (size, expected) = model_identity(id).ok_or_else(|| anyhow!("Невідома модель {id}"))?;
+    anyhow::ensure!(bytes == size, "Модель завантажено не повністю ({bytes} із {size} байтів)");
+    anyhow::ensure!(hash == expected, "Контрольна сума моделі не збігається. Завантаж файл повторно");
+    Ok(())
+}
+
+pub type Downloads = parking_lot::Mutex<std::collections::HashMap<String, futures_util::future::AbortHandle>>;
+
+/// Keep the lock only while changing the registry. A cancelled request drops the
+/// response stream and the temporary file before a retry can claim the same id.
+pub async fn with_download<T>(active: &Downloads, id: &str, task: impl Future<Output = Result<T>>) -> Result<Option<T>> {
+    use std::collections::hash_map::Entry;
+    struct Claim<'a>(&'a Downloads, &'a str);
+    impl Drop for Claim<'_> {
+        fn drop(&mut self) {
+            self.0.lock().remove(self.1);
+        }
+    }
+
+    anyhow::ensure!(model_identity(id).is_some(), "Невідома модель");
+    let (transfer, abort) = futures_util::future::abortable(task);
+    match active.lock().entry(id.to_owned()) {
+        Entry::Occupied(_) => return Err(anyhow!("Ця модель вже завантажується")),
+        Entry::Vacant(slot) => { slot.insert(abort); }
+    }
+    let _claim = Claim(active, id);
+    transfer.await.ok().transpose()
+}
+
+/// Never expose a partial or corrupt download as an installed model.
 pub async fn download_model(dir: &Path, id: &str, mut progress: impl FnMut(u64, u64)) -> Result<PathBuf> {
     use futures_util::StreamExt;
+    use sha2::{Digest, Sha256};
+    use std::time::Duration;
     use tokio::io::AsyncWriteExt;
-    if !CATALOG.iter().any(|(m, ..)| *m == id) {
-        return Err(anyhow!("невідома модель {id}"));
-    }
+    let (total, _) = model_identity(id).ok_or_else(|| anyhow!("Невідома модель {id}"))?;
     tokio::fs::create_dir_all(dir).await?;
     let dst = model_path(dir, id);
-    let part = dst.with_extension("part");
+    anyhow::ensure!(!dst.exists(), "Модель уже встановлено");
     let resp = reqwest::Client::builder()
-        .user_agent("VoxTake/0.1")
+        .user_agent(concat!("VoxTake/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(20))
+        .read_timeout(Duration::from_secs(90))
         .build()?
         .get(model_url(id))
         .send()
         .await?
         .error_for_status()?;
-    let total = resp.content_length().unwrap_or(0);
-    let mut f = tokio::fs::File::create(&part).await?;
+    if let Some(len) = resp.content_length() {
+        anyhow::ensure!(len == total, "Сервер повернув неочікуваний розмір моделі ({len} замість {total})");
+    }
+    let (file, tmp) = tempfile::Builder::new().prefix("whisper-").suffix(".part").tempfile_in(dir)?.into_parts();
+    let mut f = tokio::io::BufWriter::with_capacity(256 * 1024, tokio::fs::File::from_std(file));
+    let mut digest = Sha256::new();
     let mut done = 0u64;
     let mut stream = resp.bytes_stream();
-    let mut last_report = 0u64;
+    let mut last_report = std::time::Instant::now();
+    progress(0, total);
     while let Some(chunk) = stream.next().await {
         let chunk = chunk?;
-        f.write_all(&chunk).await?;
         done += chunk.len() as u64;
-        if done - last_report > 512 * 1024 || done == total {
+        anyhow::ensure!(done <= total, "Перевищено розмір файлу моделі");
+        digest.update(&chunk);
+        f.write_all(&chunk).await?;
+        if last_report.elapsed() >= Duration::from_millis(100) {
             progress(done, total);
-            last_report = done;
+            last_report = std::time::Instant::now();
         }
     }
+    verify_model(id, done, &format!("{:x}", digest.finalize()))?;
     f.flush().await?;
-    drop(f);
-    tokio::fs::rename(&part, &dst).await?;
-    progress(done, total.max(done));
+    let file = f.into_inner();
+    file.sync_all().await?;
+    drop(file.into_std().await);
+    tmp.persist_noclobber(&dst)?;
+    progress(done, total);
     Ok(dst)
 }
 
@@ -145,12 +206,19 @@ pub struct LoadInfo {
 enum Msg {
     Load(PathBuf, bool, Option<Worker>, Sender<Result<LoadInfo>>),
     Run(Job),
+    #[cfg(test)]
+    DisconnectWorker,
 }
 
 enum LiveMsg {
     /// a second state on the same model, or None when the model went to a GPU worker
     State(Option<whisper_rs::WhisperState>),
-    Run(Job),
+    Run(Job, Sender<Msg>),
+}
+
+pub struct DeviceChange {
+    pub recovered: bool,
+    pub message: String,
 }
 
 /// Handle to the recogniser threads. On the CPU there are two states on one model:
@@ -159,18 +227,19 @@ enum LiveMsg {
 pub struct Stt {
     tx: Sender<Msg>,
     live: Sender<LiveMsg>,
+    pub changes: Receiver<DeviceChange>,
 }
 
 impl Stt {
     pub fn spawn() -> Self {
         let (tx, rx) = unbounded::<Msg>();
         let (live_tx, live_rx) = unbounded::<LiveMsg>();
+        let (notify, changes) = unbounded();
         let to_live = live_tx.clone();
         std::thread::Builder::new()
             .name("stt".into())
-            .spawn(move || worker(rx, to_live))
+            .spawn(move || worker(rx, to_live, notify))
             .expect("stt thread");
-        let fallback = tx.clone();
         std::thread::Builder::new()
             .name("stt-live".into())
             .spawn(move || {
@@ -178,7 +247,7 @@ impl Stt {
                 for msg in live_rx {
                     match msg {
                         LiveMsg::State(s) => state = s,
-                        LiveMsg::Run(job) => match state.as_mut() {
+                        LiveMsg::Run(job, fallback) => match state.as_mut() {
                             Some(st) => {
                                 let r = run(st, &job, live_threads());
                                 let _ = job.reply.send(r);
@@ -192,19 +261,24 @@ impl Stt {
                 }
             })
             .expect("stt live thread");
-        Self { tx, live: live_tx }
+        Self { tx, live: live_tx, changes }
     }
 
     /// Load a model in-process, or in the GPU worker when one is given.
     pub fn load(&self, path: PathBuf, use_gpu: bool, worker: Option<Worker>) -> Result<LoadInfo> {
         let (tx, rx) = unbounded();
         self.tx.send(Msg::Load(path, use_gpu, worker, tx)).map_err(|_| anyhow!("stt thread stopped"))?;
-        rx.recv().map_err(|_| anyhow!("stt thread stopped"))?
+        let result = rx.recv().map_err(|_| anyhow!("stt thread stopped"))?;
+        // A selected model supersedes notices from the previous device.
+        while self.changes.try_recv().is_ok() {}
+        result
     }
 
     pub fn submit(&self, job: Job) {
         if job.fast {
-            let _ = self.live.send(LiveMsg::Run(job));
+            // Hold the fallback route only for this job. A permanent sender
+            // on each thread would keep both channels and the model alive.
+            let _ = self.live.send(LiveMsg::Run(job, self.tx.clone()));
         } else {
             let _ = self.tx.send(Msg::Run(job));
         }
@@ -223,74 +297,135 @@ fn live_threads() -> i32 {
     (cores() * 2 / 5).clamp(2, 8)
 }
 
-fn worker(rx: Receiver<Msg>, live: Sender<LiveMsg>) {
+fn load_local(path: &Path, use_gpu: bool, live: &Sender<LiveMsg>)
+    -> Result<(WhisperContext, whisper_rs::WhisperState, LoadInfo)>
+{
+    let p = path.to_str().context("шлях до моделі")?;
+    let gpu = use_gpu && gpu_backend().is_some();
+    let params = crate::whisper_run::context_params(p, gpu);
+    let ctx = WhisperContext::new_with_params(p, params).map_err(|e| anyhow!("модель не завантажилась: {e:?}"))?;
+    let state = ctx.create_state().map_err(|e| anyhow!("{e:?}"))?;
+    if !gpu {
+        // Live passes only need word order. Skip DTW and keep them off the
+        // final recognition thread. If memory is tight, share the main queue.
+        let opts = whisper_rs::WhisperContextParameters { use_gpu: false, ..Default::default() };
+        let live_state = WhisperContext::new_with_params(p, opts).ok().and_then(|lc| lc.create_state().ok());
+        let _ = live.send(LiveMsg::State(live_state));
+    }
+    let device = if gpu { gpu_backend().unwrap_or("CPU") } else { "CPU" };
+    Ok((ctx, state, LoadInfo { device: device.into(), gpu, log: String::new() }))
+}
+
+fn worker(rx: Receiver<Msg>, live: Sender<LiveMsg>, notify: Sender<DeviceChange>) {
     whisper_rs::install_logging_hooks();
-    let mut ctx: Option<WhisperContext> = None;
-    let mut state = None;
-    let mut child: Option<Child> = None;
+    let mut local = None;
+    let mut child: Option<(Child, PathBuf)> = None;
     for msg in rx {
         match msg {
             Msg::Load(path, use_gpu, w, reply) => {
-                // drop whatever ran before
                 let _ = live.send(LiveMsg::State(None));
-                state = None;
-                ctx = None;
-                if let Some(mut c) = child.take() {
-                    c.stop();
-                }
-                let r = match w {
-                    Some(w) => Child::start(&w).and_then(|mut c| match c.load(&path) {
-                        Ok(info) => {
-                            child = Some(c);
-                            Ok(info)
-                        }
-                        Err(e) => {
-                            c.stop();
-                            Err(e)
-                        }
-                    }),
-                    None => (|| -> Result<LoadInfo> {
-                        let p = path.to_str().context("шлях до моделі")?;
-                        let gpu = use_gpu && gpu_backend().is_some();
-                        let params = crate::whisper_run::context_params(p, gpu);
-                        let c = WhisperContext::new_with_params(p, params).map_err(|e| anyhow!("модель не завантажилась: {e:?}"))?;
-                        state = Some(c.create_state().map_err(|e| anyhow!("{e:?}"))?);
-                        if !gpu {
-                            // the live passes get a model of their own, loaded without DTW:
-                            // they run beside the verdicts and stay quick
-                            let live_state = WhisperContext::new_with_params(p, crate::whisper_run::context_params_live()).ok().and_then(|lc| lc.create_state().ok());
-                            let _ = live.send(LiveMsg::State(live_state));
-                        }
-                        ctx = Some(c);
-                        Ok(LoadInfo { device: if gpu { gpu_backend().unwrap_or("CPU").into() } else { "CPU".into() }, gpu, log: String::new() })
-                    })(),
+                local = None;
+                child = None;
+                let result = if let Some(w) = w {
+                    Child::start(&w).and_then(|mut c| {
+                        let info = c.load(&path)?;
+                        child = Some((c, path));
+                        Ok(info)
+                    })
+                } else {
+                    load_local(&path, use_gpu, &live).map(|(ctx, st, info)| {
+                        local = Some((ctx, st));
+                        info
+                    })
                 };
-                let _ = reply.send(r);
+                let _ = reply.send(result);
+            }
+            #[cfg(test)]
+            Msg::DisconnectWorker => {
+                if let Some((c, _)) = &mut child {
+                    let _ = c.proc.kill();
+                    let _ = c.proc.wait();
+                }
             }
             Msg::Run(job) => {
-                let r = if let Some(c) = child.as_mut() {
-                    c.run(&job)
-                } else {
-                    match state.as_mut() {
-                        None => Err(anyhow!("модель розпізнавання не завантажена")),
-                        Some(st) => run(st, &job, threads()),
+                if let Some((c, path)) = &mut child {
+                    match c.run(&job) {
+                        Ok(words) => {
+                            let _ = job.reply.send(Ok(words));
+                            continue;
+                        }
+                        Err(error) => {
+                            // Drop the stuck worker before allocating CPU memory.
+                            // Process this same audio again, including live jobs.
+                            let path = path.clone();
+                            child = None;
+                            match load_local(&path, false, &live) {
+                                Ok((ctx, st, _)) => {
+                                    local = Some((ctx, st));
+                                    let _ = notify.send(DeviceChange {
+                                        recovered: true,
+                                        message: format!("{error}. Розпізнавання продовжується на процесорі"),
+                                    });
+                                }
+                                Err(reload) => {
+                                    let message = format!("{error}. Не вдалося відкрити модель на процесорі: {reload}");
+                                    let _ = notify.send(DeviceChange { recovered: false, message: message.clone() });
+                                    let _ = job.reply.send(Err(anyhow!(message)));
+                                    continue;
+                                }
+                            }
+                        }
                     }
+                }
+                let result = match local.as_mut() {
+                    None => Err(anyhow!("модель розпізнавання не завантажена")),
+                    Some((_, st)) => run(st, &job, threads()),
                 };
-                let _ = job.reply.send(r);
+                let _ = job.reply.send(result);
             }
         }
     }
-    drop(ctx);
-    if let Some(mut c) = child {
-        c.stop();
+}
+
+struct PipeRequest {
+    request: serde_json::Value,
+    reply: Sender<Result<serde_json::Value>>,
+}
+
+// stdin can block as well as stdout when a GPU driver hangs. Give the
+// recogniser thread ownership of the process and bound the whole exchange.
+fn pipe_loop(mut input: impl std::io::Write, mut output: impl std::io::BufRead, requests: Receiver<PipeRequest>) {
+    for msg in requests {
+        let response = (|| {
+            writeln!(input, "{}", msg.request).context("GPU-модуль зупинився")?;
+            input.flush()?;
+            let mut line = String::new();
+            if output.read_line(&mut line)? == 0 {
+                return Err(anyhow!("GPU-модуль зупинився. Перевір бібліотеки відеокарти"));
+            }
+            let v: serde_json::Value = serde_json::from_str(&line).context("відповідь GPU-модуля")?;
+            if v["ok"].as_bool() != Some(true) {
+                return Err(anyhow!("GPU-модуль: {}", v["error"].as_str().unwrap_or("помилка")));
+            }
+            Ok(v)
+        })();
+        if msg.reply.send(response).is_err() { break; }
     }
+}
+
+fn request_gpu(pipe: &Sender<PipeRequest>, request: serde_json::Value, timeout: std::time::Duration) -> Result<serde_json::Value> {
+    let (reply, result) = crossbeam_channel::bounded(1);
+    pipe.send(PipeRequest { request, reply }).map_err(|_| anyhow!("GPU-модуль зупинився"))?;
+    result.recv_timeout(timeout).map_err(|error| match error {
+        crossbeam_channel::RecvTimeoutError::Disconnected => anyhow!("GPU-модуль зупинився"),
+        crossbeam_channel::RecvTimeoutError::Timeout => anyhow!("Відеокарта не відповідає"),
+    })?
 }
 
 /// The GPU worker process, spoken to with JSON lines.
 struct Child {
     proc: std::process::Child,
-    stdin: std::process::ChildStdin,
-    stdout: std::io::BufReader<std::process::ChildStdout>,
+    pipe: Sender<PipeRequest>,
 }
 
 impl Child {
@@ -317,26 +452,20 @@ impl Child {
             .with_context(|| format!("не запускається {}", w.exe.display()))?;
         let stdin = proc.stdin.take().context("stdin")?;
         let stdout = std::io::BufReader::new(proc.stdout.take().context("stdout")?);
-        Ok(Self { proc, stdin, stdout })
-    }
-
-    fn ask(&mut self, req: serde_json::Value) -> Result<serde_json::Value> {
-        use std::io::{BufRead, Write};
-        writeln!(self.stdin, "{req}").map_err(|_| anyhow!("GPU-модуль зупинився"))?;
-        self.stdin.flush()?;
-        let mut line = String::new();
-        if self.stdout.read_line(&mut line)? == 0 {
-            return Err(anyhow!("GPU-модуль зупинився (можливо, бракує бібліотек CUDA)"));
+        let (pipe, requests) = unbounded();
+        let mut child = Self { proc, pipe };
+        if let Err(err) = std::thread::Builder::new().name("gpu-io".into()).spawn(move || {
+            pipe_loop(stdin, stdout, requests)
+        }) {
+            let _ = child.proc.kill();
+            return Err(err.into());
         }
-        let v: serde_json::Value = serde_json::from_str(&line).context("відповідь GPU-модуля")?;
-        if v["ok"].as_bool() != Some(true) {
-            return Err(anyhow!("GPU-модуль: {}", v["error"].as_str().unwrap_or("помилка")));
-        }
-        Ok(v)
+        Ok(child)
     }
 
     fn load(&mut self, model: &std::path::Path) -> Result<LoadInfo> {
-        let v = self.ask(serde_json::json!({ "cmd": "load", "model": model.to_string_lossy() }))?;
+        let v = request_gpu(&self.pipe, serde_json::json!({ "cmd": "load", "model": model.to_string_lossy() }),
+            std::time::Duration::from_secs(90))?;
         let gpu = v["gpu"].as_bool().unwrap_or(false);
         Ok(LoadInfo {
             device: if gpu { v["backend"].as_str().unwrap_or("GPU").to_string() } else { "CPU".into() },
@@ -348,13 +477,14 @@ impl Child {
     fn run(&mut self, job: &Job) -> Result<Vec<HeardWord>> {
         use base64::Engine as _;
         let bytes: Vec<u8> = job.audio.iter().flat_map(|s| s.to_le_bytes()).collect();
-        let v = self.ask(serde_json::json!({
+        let timeout = std::time::Duration::from_secs(15 + job.audio.len() as u64 / 8_000);
+        let v = request_gpu(&self.pipe, serde_json::json!({
             "cmd": "run",
             "audio": base64::engine::general_purpose::STANDARD.encode(bytes),
             "language": job.language,
             "prompt": job.prompt,
             "fast": job.fast,
-        }))?;
+        }), timeout)?;
         Ok(v["words"]
             .as_array()
             .cloned()
@@ -365,13 +495,15 @@ impl Child {
             .collect())
     }
 
-    fn stop(&mut self) {
-        use std::io::Write;
-        let _ = writeln!(self.stdin, "{}", serde_json::json!({ "cmd": "quit" }));
-        let _ = self.stdin.flush();
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        let _ = self.proc.kill();
-        let _ = self.proc.wait();
+}
+
+impl Drop for Child {
+    fn drop(&mut self) {
+        let _ = request_gpu(&self.pipe, serde_json::json!({ "cmd": "quit" }), std::time::Duration::from_millis(100));
+        if !matches!(self.proc.try_wait(), Ok(Some(_))) {
+            let _ = self.proc.kill();
+            let _ = self.proc.wait();
+        }
     }
 }
 
@@ -385,24 +517,116 @@ mod tests {
     use super::*;
 
     #[test]
-    fn delete_model_files_removes_bin_and_part() {
-        let dir = std::env::temp_dir().join(format!("voxtake-stt-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+    fn dropping_the_last_recognizer_releases_worker_threads() {
+        let stt = Stt::spawn();
+        let changes = stt.changes.clone();
+        drop(stt);
+        assert!(matches!(changes.recv_timeout(std::time::Duration::from_secs(3)), Err(crossbeam_channel::RecvTimeoutError::Disconnected)));
+    }
 
-        let bin = model_path(&dir, "tiny");
+    #[test]
+    fn gpu_request_handles_a_stalled_pipe_and_an_unexpected_eof() {
+        let (tx, rx) = unbounded();
+        let r = request_gpu(&tx, serde_json::json!({}), std::time::Duration::from_millis(5));
+        assert!(r.unwrap_err().to_string().contains("не відповідає"));
+        drop(rx);
+        let (tx, rx) = unbounded();
+        let worker = std::thread::spawn(move || pipe_loop(std::io::sink(), std::io::empty(), rx));
+        let r = request_gpu(&tx, serde_json::json!({}), std::time::Duration::from_secs(2));
+        assert!(r.unwrap_err().to_string().contains("зупинився"));
+        drop(tx);
+        worker.join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires a local CUDA helper, compatible hardware, speech fixture and model"]
+    fn gpu_disconnect_retries_the_same_utterance_on_cpu() {
+        let dir = PathBuf::from(std::env::var_os("VOXTAKE_QA_DIR").unwrap());
+        let worker = Worker {
+            exe: std::env::var_os("VOXTAKE_QA_WORKER").unwrap().into(),
+            lib_dir: std::env::var_os("VOXTAKE_QA_GPU_LIBS").map(Into::into),
+        };
+        let stt = Stt::spawn();
+        let info = stt.load(model_path(&dir, "small-q5_1"), true, Some(worker)).unwrap();
+        assert!(info.gpu);
+        // Only terminate the disposable test worker that this Stt owns.
+        stt.tx.send(Msg::DisconnectWorker).unwrap();
+        let (x, sr) = crate::project::read_wav(&dir.join("uk-1.wav")).unwrap();
+        let audio = crate::dsp::resample(&x, sr, 16_000);
+        let (reply, result) = crossbeam_channel::bounded(1);
+        stt.submit(Job { audio, language: Some("uk".into()), prompt: String::new(), fast: false, reply });
+        let words = result.recv_timeout(std::time::Duration::from_secs(90)).unwrap().unwrap();
+        let change = stt.changes.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
+        assert!(change.recovered && words.len() >= 8);
+        println!("{} recovered on CPU with {} words", info.device, words.len());
+    }
+
+    #[test]
+    fn catalog_has_pinned_identities_and_rejects_bad_downloads() {
+        for (id, _, mb, _) in CATALOG {
+            let (len, sha) = model_identity(id).expect("missing model identity");
+            assert!(len.abs_diff(*mb as u64 * 1024 * 1024) < 10 * 1024 * 1024);
+            assert_eq!(sha.len(), 64);
+            assert!(sha.chars().all(|c| c.is_ascii_hexdigit()));
+            assert!(verify_model(id, len, sha).is_ok());
+            assert!(verify_model(id, len - 1, sha).is_err());
+            assert!(verify_model(id, len, &"0".repeat(64)).is_err());
+        }
+        assert!(model_identity("../tiny").is_none());
+    }
+
+    #[test]
+    fn model_list_distinguishes_incomplete_files_from_models() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = model_path(dir.path(), "tiny");
+        let tiny = || list_models(dir.path()).into_iter().find(|m| m.id == "tiny").unwrap();
+        assert!(!tiny().installed && !tiny().incomplete);
+        std::fs::write(&bin, b"partial").unwrap();
+        assert!(!tiny().installed && tiny().incomplete);
+        delete_model_files(dir.path(), "tiny").unwrap();
+        std::fs::create_dir(bin).unwrap();
+        assert!(!tiny().installed && !tiny().incomplete);
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_model_drops_partial_file_and_allows_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let downloads = Downloads::default();
+        let partial = tempfile::Builder::new().suffix(".part").tempfile_in(dir.path()).unwrap();
+        let path = partial.path().to_owned();
+        let wait = async move {
+            let _file = partial;
+            std::future::pending::<Result<()>>().await
+        };
+        let mut job = std::pin::pin!(with_download(&downloads, "tiny", wait));
+        assert!(futures_util::poll!(&mut job).is_pending());
+        assert!(path.exists());
+        assert!(with_download(&downloads, "tiny", async { Ok(()) }).await.is_err());
+        assert_eq!(with_download(&downloads, "small", async { Ok(7) }).await.unwrap(), Some(7));
+        downloads.lock().get("tiny").unwrap().abort();
+        assert_eq!(job.await.unwrap(), None);
+        assert!(!path.exists() && downloads.lock().is_empty());
+        assert!(with_download(&downloads, "tiny", async { Err::<(), _>(anyhow!("offline")) }).await.is_err());
+        assert_eq!(with_download(&downloads, "tiny", async { Ok(3) }).await.unwrap(), Some(3));
+        assert!(downloads.lock().is_empty());
+    }
+
+    #[test]
+    fn delete_model_files_removes_bin_and_part() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+
+        let bin = model_path(dir, "tiny");
         let part = bin.with_extension("part");
         std::fs::write(&bin, b"bin").unwrap();
         std::fs::write(&part, b"part").unwrap();
 
-        delete_model_files(&dir, "tiny").unwrap();
+        delete_model_files(dir, "tiny").unwrap();
         assert!(!bin.exists());
         assert!(!part.exists());
 
         // Idempotent when files are already absent, rejects unknown ids
-        delete_model_files(&dir, "tiny").unwrap();
-        assert!(delete_model_files(&dir, "../evil").is_err());
-
-        let _ = std::fs::remove_dir_all(&dir);
+        delete_model_files(dir, "tiny").unwrap();
+        assert!(delete_model_files(dir, "../evil").is_err());
     }
 }

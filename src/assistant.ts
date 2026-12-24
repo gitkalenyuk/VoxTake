@@ -1,4 +1,4 @@
-// Animated cartoon studio assistant ("Voxie" / Воксі): roams, runs, explains setup in 4 languages, and speaks aloud.
+// Contextual four-language studio guide anchored outside the reading area.
 import voxieIdle from "./assets/voxie-idle.png";
 import voxieRun from "./assets/voxie-run.png";
 import voxieTalk from "./assets/voxie-talk.png";
@@ -63,42 +63,42 @@ const COPY: Record<Lang, CopyPack> = {
     ],
     tour: [
       {
-        title: "Привіт! Я Воксі — твій студійний гід",
-        text: "Я допоможу налаштувати VoxTake за хвилину. Програма веде текст як караоке, стежить за темпом і інтонацією, сама відкочує невдалу фразу без зупинки запису та збирає чистий final.wav + субтитри.",
+        title: "Привіт! Я Воксі",
+        text: "Допоможу підготувати перший запис. Спершу перевіримо розпізнавання та мікрофон. Потім створимо проєкт, прорепетируємо й зберемо озвучення.",
       },
       {
-        title: "Крок 1: Розпізнавання (Whisper або Хмара)",
-        text: "Зайди в «Розпізнавання». Якщо маєш відеокарту NVIDIA — натисни «Налаштувати відеокарту» і постав модель Large v3 Turbo. На процесорі найкраще підійде Whisper Small, або ж додай ключ хмарного провайдера.",
+        title: "1. Підготуй розпізнавання",
+        text: "Для локальної роботи на процесорі спробуй Small Q5. Якщо модель уже активна, переходь далі. Для сумісної відеокарти NVIDIA можна додати прискорення CUDA.",
         go: "models",
-        goLabel: "Відкрити Розпізнавання",
+        goLabel: "До розпізнавання",
       },
       {
-        title: "Крок 2: Мікрофон і тест кімнати",
-        text: "У «Налаштуваннях» обери свій мікрофон і натисни «Перевірити кімнату (3 с)» — я підкажу, чи не шумить фон і чи немає перевантаження. Там же можна ввімкнути зворотний відлік перед стартом.",
+        title: "2. Перевір мікрофон",
+        text: "У налаштуваннях обери вхід і натисни «Перевірити кімнату (3 с)». Послухай пробний запис у навушниках. Тут також можна ввімкнути відлік до старту.",
         go: "settings",
-        goLabel: "Відкрити Налаштування",
+        goLabel: "До налаштувань",
       },
       {
-        title: "Крок 3: Встав текст або імпортуй файл",
-        text: "У розділі «Текст» встав сценарій або завантаж .txt / .md / .srt / .vtt. Обери один із 31 стилів (або створи свій з будь-якого референс-аудіо), перевір розбивку на фрази та тисни «Створити проєкт».",
+        title: "3. Додай сценарій",
+        text: "Натисни «Новий проєкт». Встав текст або відкрий TXT, MD, SRT чи VTT. Перевір мову, обери стиль і переглянь фрази. Чернетка зберігається на цьому пристрої.",
         go: "script",
-        goLabel: "Перейти до Тексту",
+        goLabel: "Новий проєкт",
       },
       {
-        title: "Крок 4: Запис, суфлер і фінал",
-        text: "На Сцені тисни Пробіл (або глобальну Ctrl+Alt+R) і просто читай. Можеш винести плаваючий «Суфлер» поверх інших вікон, редагувати фрази на місці, порівнювати дублі у вікні «Дублі» й зібрати готовий final.wav!",
+        title: "4. Від репетиції до експорту",
+        text: "У студії натисни R для репетиції. Коли будеш готовий, почни запис пробілом. У вікні дублів обери найвдаліші варіанти й експортуй WAV. За потреби додай субтитри SRT.",
         go: "stage",
-        goLabel: "На Сцену",
+        goLabel: "До студії",
       },
     ],
     views: {
       stage: {
-        title: "Сцена — пульт диктора",
-        text: "Тисни Пробіл для старту. Червона риска під словами показує темп стилю. Якщо фраза не вдалась — лунає «тік» і суфлер поверне на її початок. Олівцем угорі можна поправити текст фрази, а біля шкали є кнопка «До незаписаної».",
+        title: "Студія",
+        text: "F залишає в центрі уваги текст, а кнопки А− і А+ змінюють його розмір. Ctrl+F відкриває пошук за словами чи номером фрази. Щоб записати пропущені рядки, вибери «Наступна без дубля».",
       },
       script: {
         title: "Підготовка сценарію",
-        text: "Встав текст або імпортуй .txt/.srt. Натисни «Розбити на фрази»: Enter всередині фрази ділить її на дві, а Backspace на початку — з'єднує з попередньою.",
+        text: "Після вставлення тексту перевір поділ на фрази. Enter у фразі ділить її надвоє. Backspace на початку приєднує її до попередньої. Зміни зберігаються в чернетці.",
       },
       projects: {
         title: "Твої проєкти",
@@ -110,17 +110,17 @@ const COPY: Record<Lang, CopyPack> = {
       },
       models: {
         title: "Моделі та прискорення",
-        text: "Для української й мультимовних текстів на NVIDIA найкраща Large v3 Turbo. На CPU обирай Small або Small (q5). Хмарні провайдери можна поєднати з локальною моделлю для миттєвої підсвітки слів.",
+        text: "Почни зі Small Q5 на процесорі. Для сумісної відеокарти подивися рекомендацію у вкладці «Розпізнавання». Хмарний сервіс отримує запис для перевірки, тому вмикай його лише за потреби.",
       },
       settings: {
         title: "Налаштування студії",
-        text: "Перевір тишу в кімнаті за 3 секунди, налаштуй моніторинг у навушниках, відлік перед стартом, масштаб/дзеркало суфлера, фільтр 80 Гц, LUFS (YouTube -14 / Подкаст -16) та експорт субтитрів .srt.",
+        text: "Обери мікрофон, перевір рівень шуму та відлік до старту. Підлаштуй суфлер, гучність експорту й субтитри. Параметри окремого експорту можна змінити перед збереженням.",
       },
     },
     faq: {
       startup: {
         title: "Що потрібно для першого запису?",
-        text: "Лише три речі: 1) встановлена модель Whisper (або хмарний ключ), 2) обраний мікрофон, 3) створений проєкт із текстом і стилем. Дивись статусні бейджі вище — зелені означають готовність!",
+        text: "Для запису потрібні активна модель або хмарний сервіс, мікрофон і проєкт із текстом. Для репетиції достатньо створити проєкт та натиснути R.",
         go: "models",
         goLabel: "Перевірити моделі",
       },
@@ -144,7 +144,7 @@ const COPY: Record<Lang, CopyPack> = {
       },
       hotkeys: {
         title: "Швидкі клавіші без миші",
-        text: "На Сцені: Пробіл — старт/стоп, P — пауза, Backspace — відкат, ←/→ — навігація, Enter — позначити дубль хорошим, ? — повна шпаргалка. Глобальні Ctrl+Alt+… працюють навіть у треї!",
+        text: "У студії пробіл починає або зупиняє запис, P ставить на паузу, Backspace повертає фразу, Enter приймає дубль. R запускає репетицію, F вмикає фокус, а ? показує решту клавіш.",
       },
     },
   },
@@ -192,21 +192,21 @@ const COPY: Record<Lang, CopyPack> = {
       },
       {
         title: "Step 3: Paste Script or Import File",
-        text: "In 'Script', paste text or import .txt / .md / .srt / .vtt. Pick one of 31 styles (or extract one from reference audio), fine-tune phrase splits, and click 'Create project'.",
+        text: "Choose New project, paste a script or open TXT, MD, SRT or VTT. Check the language, pick a reading style and review the phrases. The draft is saved locally.",
         go: "script",
-        goLabel: "Go to Script",
+        goLabel: "New project",
       },
       {
         title: "Step 4: Record, Prompter & Export",
-        text: "On Stage press Space (or global Ctrl+Alt+R) and read naturally. Pop out the floating Prompter, tweak phrases inline, compare takes in 'All takes', and export final.wav + final.srt!",
+        text: "In the studio, press R to rehearse, Space to record and F to focus. Review the takes, then export WAV with optional SRT subtitles.",
         go: "stage",
-        goLabel: "Go to Stage",
+        goLabel: "Go to studio",
       },
     ],
     views: {
       stage: {
-        title: "Stage — Voiceover Deck",
-        text: "Press Space to record. The crimson runner shows target style pace. Bad takes tick softly and rewind without stopping. Edit any phrase with the pencil icon or jump straight to uncovered lines.",
+        title: "Recording studio",
+        text: "Press R for rehearsal or Space to record. Use F for focus, A− and A+ to resize the script and Ctrl+F to find a phrase by text or number.",
       },
       script: {
         title: "Script Preparation",
@@ -222,7 +222,7 @@ const COPY: Record<Lang, CopyPack> = {
       },
       models: {
         title: "Models & Acceleration",
-        text: "On NVIDIA GPUs, Large v3 Turbo gives top accuracy fast. On CPU, start with Whisper Small. You can also pair local live highlighting with a Cloud STT engine for final verdicts.",
+        text: "Start with Small Q5 on the CPU or try the suggested model for your GPU. Cloud recognition sends voice recordings to the service you select.",
       },
       settings: {
         title: "Studio Settings",
@@ -256,7 +256,7 @@ const COPY: Record<Lang, CopyPack> = {
       },
       hotkeys: {
         title: "Hands-free shortcuts",
-        text: "On Stage: Space = rec/stop, P = pause, Backspace = rollback, ←/→ = prev/next, Enter = mark good, ? = cheat-sheet. Global Ctrl+Alt+… shortcuts work even when minimized!",
+        text: "Space starts and stops recording. P pauses, Backspace retries a phrase, and Enter approves a take. Press R to rehearse, F to focus and ? to see the shortcuts.",
       },
     },
   },
@@ -304,21 +304,21 @@ const COPY: Record<Lang, CopyPack> = {
       },
       {
         title: "Шаг 3: Текст и стиль",
-        text: "Вставь текст или импортируй .txt / .md / .srt / .vtt. Выбери стиль из 31 готового (или сними профиль из референс-аудио) и создай проект.",
+        text: "Вставь текст или импортируй .txt / .md / .srt / .vtt. Выбери стиль из 32 готовых (или сними профиль из референс-аудио) и создай проект.",
         go: "script",
-        goLabel: "Перейти к тексту",
+        goLabel: "Новый проект",
       },
       {
         title: "Шаг 4: Запись и финал",
-        text: "На Сцене жми Пробел (или глобальную Ctrl+Alt+R). Используй плавающий суфлёр, редактируй фразы на месте, отбирай дубли и собирай final.wav + final.srt!",
+        text: "В студии нажми R для репетиции или пробел для записи. Открой дубли, выбери лучшие и экспортируй WAV. При желании добавь субтитры SRT.",
         go: "stage",
-        goLabel: "На Сцену",
+        goLabel: "В студию",
       },
     ],
     views: {
       stage: {
-        title: "Сцена — пульт диктора",
-        text: "Жми Пробел для старта. Красная метка ведёт темп стиля. При ошибке прозвучит тихий «тик» и фраза вернётся на начало без остановки записи.",
+        title: "Студия записи",
+        text: "F включает режим фокуса. Кнопки А− и А+ меняют размер текста. Ctrl+F открывает поиск по словам или номеру фразы.",
       },
       script: {
         title: "Подготовка текста",
@@ -334,7 +334,7 @@ const COPY: Record<Lang, CopyPack> = {
       },
       models: {
         title: "Модели и GPU",
-        text: "На NVIDIA GPU модель Large v3 Turbo работает быстро и максимально точно. На CPU выбирай Small или Small (q5).",
+        text: "Начни с Small Q5 на процессоре или попробуй рекомендованную модель для видеокарты. При работе через облако запись отправляется выбранному сервису.",
       },
       settings: {
         title: "Настройки студии",
@@ -368,7 +368,7 @@ const COPY: Record<Lang, CopyPack> = {
       },
       hotkeys: {
         title: "Управление с клавиатуры",
-        text: "На Сцене: Пробел — старт/стоп, P — пауза, Backspace — откат, ←/→ — фразы, Enter — хороший дубль, ? — шпаргалка клавиш.",
+        text: "Пробел запускает или останавливает запись, P ставит на паузу, Backspace возвращает фразу. R включает репетицию, F — фокус, ? показывает все команды.",
       },
     },
   },
@@ -416,21 +416,21 @@ const COPY: Record<Lang, CopyPack> = {
       },
       {
         title: "Passo 3: Testo e stile",
-        text: "Incolla il testo o importa .txt / .md / .srt / .vtt. Scegli uno dei 31 stili (o estrailo da un audio di riferimento) e crea il progetto.",
+        text: "Incolla il testo o importa .txt / .md / .srt / .vtt. Scegli uno dei 32 stili (o estrailo da un audio di riferimento) e crea il progetto.",
         go: "script",
-        goLabel: "Vai al Testo",
+        goLabel: "Nuovo progetto",
       },
       {
         title: "Passo 4: Registra, Gobbo e Finale",
-        text: "Sul Palco premi Spazio (o Ctrl+Alt+R ovunque) e leggi. Usa il gobbo flottante, modifica le frasi al volo ed esporta final.wav + final.srt!",
+        text: "In studio premi R per provare o Spazio per registrare. Scegli le riprese ed esporta il file WAV con i sottotitoli SRT facoltativi.",
         go: "stage",
-        goLabel: "Vai al Palco",
+        goLabel: "Vai allo studio",
       },
     ],
     views: {
       stage: {
-        title: "Palco di registrazione",
-        text: "Premi Spazio per iniziare. L'indicatore rosso segue il ritmo dello stile. In caso di errore, un lieve tic ti riporta all'inizio della frase senza interrompere la sessione.",
+        title: "Studio di registrazione",
+        text: "Premi F per concentrarti sul testo. Regolane le dimensioni con A− e A+. Con Ctrl+F puoi trovare una frase per numero o per testo.",
       },
       script: {
         title: "Preparazione testo",
@@ -446,7 +446,7 @@ const COPY: Record<Lang, CopyPack> = {
       },
       models: {
         title: "Modelli e GPU",
-        text: "Su GPU NVIDIA Large v3 Turbo offre velocità e precisione elevate. Su CPU usa Whisper Small.",
+        text: "Prova Small Q5 sulla CPU o il modello consigliato per la tua GPU. Il riconoscimento cloud invia la voce al servizio selezionato.",
       },
       settings: {
         title: "Impostazioni studio",
@@ -480,7 +480,7 @@ const COPY: Record<Lang, CopyPack> = {
       },
       hotkeys: {
         title: "Scorciatoie da tastiera",
-        text: "Sul Palco: Spazio = avvia/ferma, P = pausa, Backspace = ripeti frase, ←/→ = sposta, Invio = segna buono, ? = guida rapida.",
+        text: "Spazio avvia o ferma la registrazione. P mette in pausa, Backspace ripete la frase e Invio conferma la ripresa. Premi R per provare, F per concentrarti e ? per le scorciatoie.",
       },
     },
   },
@@ -512,44 +512,26 @@ export function initAssistant(nav: (view: string) => void, getView: () => string
       <div class="voxie-fx" id="voxie-fx"></div>
       <div class="voxie-shadow" id="voxie-shadow"></div>
       <div class="voxie-body" id="voxie-body"><img id="voxie-img" src="${voxieIdle}" alt="Voxie" draggable="false" /></div>
+      <span>Воксі</span>
     </div>
     <div id="voxie-bubble" hidden></div>
     <button id="voxie-dock" hidden><img src="${voxieIdle}" alt="" /><span id="voxie-dock-label"></span></button>
   `;
-  document.body.appendChild(layer);
+  document.getElementById("assistant-anchor")!.appendChild(layer);
 
   const actor = document.getElementById("voxie-actor")!;
-  const body = document.getElementById("voxie-body")!;
-  const shadow = document.getElementById("voxie-shadow")!;
-  const fx = document.getElementById("voxie-fx")!;
   const img = document.getElementById("voxie-img") as HTMLImageElement;
   const bubble = document.getElementById("voxie-bubble")!;
   const dock = document.getElementById("voxie-dock")!;
   const dockLabel = document.getElementById("voxie-dock-label")!;
 
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   let pose: Pose = "idle";
-  let x = Math.max(260, window.innerWidth - 150);
-  let targetX = x;
-  let dir = -1; // 1 = right, -1 = left
-  let phase = 0;
-  let idleWait = 2.8;
-  let cheerUntil = 0;
-  let lastPuff = 0;
-  let hovered = false;
+  let cheerTimer: number | undefined;
   let bubbleOpen = false;
   let tourActive = false;
   let tourStep = 0;
   let topic: Topic = "context";
   let clickTimer: number | null = null;
-  let rafId = 0;
-  let lastTs = performance.now();
-
-  const bounds = () => {
-    const min = 240;
-    const max = Math.max(min + 40, window.innerWidth - 116);
-    return [min, max] as const;
-  };
 
   function setPose(next: Pose) {
     if (pose === next) return;
@@ -558,22 +540,6 @@ export function initAssistant(nav: (view: string) => void, getView: () => string
     actor.classList.toggle("is-idle", next === "idle");
     actor.classList.toggle("is-talk", next === "talk");
     actor.classList.toggle("is-cheer", next === "cheer");
-  }
-
-  function spawnFx(kind: "puff" | "note") {
-    if (reduced || document.hidden) return;
-    const el = document.createElement("span");
-    if (kind === "puff") {
-      el.className = "voxie-puff";
-      el.style.left = dir > 0 ? "18px" : "64px";
-    } else {
-      el.className = "voxie-note";
-      el.textContent = ["♪", "♫", "✦"][Math.floor(Math.random() * 3)];
-      el.style.left = `${22 + Math.random() * 44}px`;
-      el.style.top = `${-6 + Math.random() * 14}px`;
-    }
-    fx.appendChild(el);
-    setTimeout(() => el.remove(), kind === "puff" ? 560 : 1100);
   }
 
   function speak(text: string) {
@@ -610,17 +576,14 @@ export function initAssistant(nav: (view: string) => void, getView: () => string
   }
 
   function positionBubble() {
-    if (bubble.hidden) return;
-    const baseBottom = getView() === "stage" ? 78 : 18;
-    const bw = Math.min(360, window.innerWidth - 260);
-    const left = Math.max(232, Math.min(x + 46 - bw * 0.6, window.innerWidth - bw - 16));
-    bubble.style.left = `${Math.round(left)}px`;
-    bubble.style.bottom = `${baseBottom + 106}px`;
+    actor.setAttribute("aria-expanded", String(!bubble.hidden));
+    setPose(bubble.hidden ? "idle" : "talk");
   }
 
   function renderBubble() {
     if (!bubbleOpen) {
       bubble.hidden = true;
+      positionBubble();
       clearSpotlight();
       return;
     }
@@ -769,11 +732,9 @@ export function initAssistant(nav: (view: string) => void, getView: () => string
   }
 
   function triggerCheer() {
-    cheerUntil = performance.now() + 1700;
+    clearTimeout(cheerTimer);
     setPose("cheer");
-    spawnFx("note");
-    setTimeout(() => spawnFx("note"), 260);
-    setTimeout(() => spawnFx("note"), 560);
+    cheerTimer = window.setTimeout(positionBubble, 1600);
   }
 
   function syncVisibility() {
@@ -807,79 +768,24 @@ export function initAssistant(nav: (view: string) => void, getView: () => string
     }
   }
 
-  function loop(now: number) {
-    const dt = Math.min(0.05, (now - lastTs) / 1000);
-    lastTs = now;
-    const baseBottom = getView() === "stage" ? 78 : 18;
-    const [minX, maxX] = bounds();
-    x = Math.max(minX, Math.min(maxX, x));
-    targetX = Math.max(minX, Math.min(maxX, targetX));
-
-    const quiet = S.state?.mode === "recording";
-    const active = S.settings?.assistant?.enabled && !S.settings?.assistant?.minimized && !document.hidden;
-    let bounceY = 0;
-    let tiltDeg = 0;
-    let shadowScale = 1;
-
-    if (active) {
-      if (quiet) {
-        targetX = maxX;
-        const dx = targetX - x;
-        if (Math.abs(dx) > 4) {
-          dir = dx > 0 ? 1 : -1;
-          x += dir * Math.min(Math.abs(dx), 220 * dt);
-          setPose("run");
-        } else {
-          dir = -1;
-          setPose("idle");
-        }
-      } else if (now < cheerUntil) {
-        setPose("cheer");
-        dir = x < window.innerWidth * 0.5 ? 1 : -1;
-      } else if (bubbleOpen) {
-        dir = x < window.innerWidth * 0.5 ? 1 : -1;
-        setPose("talk");
-      } else if (hovered || reduced) {
-        setPose("idle");
-      } else {
-        const dx = targetX - x;
-        const absDx = Math.abs(dx);
-        if (absDx > 6) {
-          dir = dx > 0 ? 1 : -1;
-          const fast = absDx > 240;
-          const speed = fast ? 225 : 92;
-          x += dir * Math.min(absDx, speed * dt);
-          phase += dt * (fast ? 16 : 9.5);
-          const hop = Math.abs(Math.sin(phase));
-          bounceY = hop * (fast ? 11 : 6.5);
-          tiltDeg = dir * (fast ? 10 : 4.5);
-          shadowScale = 1 - hop * 0.28;
-          setPose(fast ? "run" : "walk");
-          if (fast && now - lastPuff > 110) {
-            lastPuff = now;
-            spawnFx("puff");
-          }
-        } else {
-          setPose("idle");
-          idleWait -= dt;
-          if (idleWait <= 0) {
-            idleWait = 3.5 + Math.random() * 4.5;
-            targetX = minX + Math.random() * (maxX - minX);
-          }
-        }
-      }
-
-      actor.style.transform = `translate3d(${Math.round(x)}px, ${-baseBottom}px, 0)`;
-      body.style.transform = `translateY(${-bounceY.toFixed(1)}px) scaleX(${dir}) rotate(${(dir * tiltDeg).toFixed(1)}deg)`;
-      shadow.style.transform = `scaleX(${shadowScale.toFixed(2)})`;
-      if (bubbleOpen) positionBubble();
+  actor.addEventListener("mouseenter", () => { if (!bubbleOpen) setPose("run"); });
+  actor.addEventListener("mouseleave", () => { if (!bubbleOpen) setPose("idle"); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && bubbleOpen) {
+      e.preventDefault();
+      bubbleOpen = false;
+      stopSpeak();
+      renderBubble();
+      actor.focus();
     }
-
-    rafId = requestAnimationFrame(loop);
-  }
-
-  actor.addEventListener("mouseenter", () => { hovered = true; });
-  actor.addEventListener("mouseleave", () => { hovered = false; });
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if (bubbleOpen && !tourActive && !layer.contains(e.target as Node)) {
+      bubbleOpen = false;
+      stopSpeak();
+      renderBubble();
+    }
+  });
   actor.addEventListener("click", () => {
     if (clickTimer != null) return;
     clickTimer = window.setTimeout(() => {
@@ -921,19 +827,12 @@ export function initAssistant(nav: (view: string) => void, getView: () => string
     renderBubble();
   });
 
-  window.addEventListener("resize", () => {
-    const [minX, maxX] = bounds();
-    x = Math.max(minX, Math.min(maxX, x));
-    targetX = Math.max(minX, Math.min(maxX, targetX));
-    positionBubble();
-  });
-
   window.addEventListener("voxie:tour", () => {
     tourActive = true;
     tourStep = 0;
     bubbleOpen = true;
     syncVisibility();
-    targetX = Math.max(260, window.innerWidth - 180);
+    topic = "context";
     renderBubble();
   });
 
@@ -952,19 +851,8 @@ export function initAssistant(nav: (view: string) => void, getView: () => string
     if (S.settings?.assistant?.enabled && !S.settings?.assistant?.minimized) triggerCheer();
   });
 
-  // Start first-run guided tour automatically if not yet completed
+  // Keep the first view unobstructed. The tour is available from the assistant and settings.
   syncVisibility();
-  if (S.settings?.assistant?.enabled && !S.settings?.assistant?.minimized && !S.settings?.assistant?.onboarding_done) {
-    tourActive = true;
-    tourStep = 0;
-    setTimeout(() => {
-      if (S.state?.mode !== "recording" && S.settings?.assistant?.enabled && !S.settings?.assistant?.minimized) {
-        bubbleOpen = true;
-        renderBubble();
-      }
-    }, 650);
-  }
-  rafId = requestAnimationFrame(loop);
 
   return {
     onViewChange() {
@@ -972,7 +860,7 @@ export function initAssistant(nav: (view: string) => void, getView: () => string
       if (bubbleOpen && !tourActive && topic === "context") renderBubble();
     },
     destroy() {
-      cancelAnimationFrame(rafId);
+      clearTimeout(cheerTimer);
       stopSpeak();
       layer.remove();
     },

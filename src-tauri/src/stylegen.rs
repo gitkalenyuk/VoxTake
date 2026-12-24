@@ -130,7 +130,7 @@ pub fn build(x: &[f32], sr: u32, words: &[HeardWord], name: &str, language: &str
             rates.push(p.syl / artic);
         }
         let (a, b) = (((p.start * SR16 as f32) as usize).min(x16.len()), ((p.end * SR16 as f32) as usize).min(x16.len()));
-        let fs: Vec<f32> = dsp::pitch_track(&x16[a..b], SR16, 320).into_iter().filter(|f| f.is_finite()).collect();
+        let fs: Vec<f32> = dsp::pitch_track(&x16[a.min(b)..b], SR16, 320).into_iter().filter(|f| f.is_finite()).collect();
         if fs.len() >= 8 {
             ranges.push(dsp::semitones(dsp::percentile(&fs, 0.1), dsp::percentile(&fs, 0.9)));
             let n = fs.len();
@@ -169,7 +169,7 @@ pub fn build(x: &[f32], sr: u32, words: &[HeardWord], name: &str, language: &str
     let n_words = if words.len() >= 8 { words.len() as f32 } else { phs.iter().map(|p| p.syl).sum::<f32>() / 2.3 };
 
     Style {
-        id: format!("{}-{}", slug(name), chrono::Local::now().format("%m%d%H%M")),
+        id: format!("{}-{}", slug(name).chars().take(22).collect::<String>(), chrono::Utc::now().timestamp_micros()),
         name: name.trim().to_string(),
         source: source.to_string(),
         language: language.to_string(),

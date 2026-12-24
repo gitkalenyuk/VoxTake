@@ -1,5 +1,6 @@
 // What the main window knows, in one place. Views read it and call `refresh` after changing it.
 import { api, type Project, type SessionState, type Settings, type Style } from "./api";
+export { bestTake } from "./api";
 
 export const S = {
   settings: null as unknown as Settings,
@@ -10,6 +11,7 @@ export const S = {
   style: null as Style | null,
   /** session seconds, from the meter stream */
   clock: 0,
+  hasDraft: false,
 };
 
 type Listener = () => void;
@@ -29,42 +31,45 @@ export function styleOf(id: string | undefined): Style | null {
 }
 
 export function syncStyle() {
-  S.style = styleOf(S.project?.style_id) ?? styleOf(S.settings.style_id) ?? S.styles[0] ?? null;
+  const preferred = S.project ? S.project.style_id : S.settings.style_id;
+  S.style = styleOf(preferred) ?? styleOf("natural-voice") ?? S.styles[0] ?? null;
 }
 
-/** Save a change to the settings right away. */
-export async function saveSettings(patch: Partial<Settings>) {
-  const next = { ...S.settings, ...patch };
-  try {
-    // the backend stores the settings even when a shortcut then fails to register
-    await api.saveSettings(next);
-  } finally {
-    S.settings = next;
-    refresh("settings");
-  }
+/** Serialize writes so quick toggles never race an older settings snapshot. */
+let pending = Promise.resolve();
+export function saveSettings(patch: Partial<Settings>) {
+  const write = pending.then(async () => {
+    const next = { ...S.settings, ...patch };
+    try {
+      await api.saveSettings(next, patch.prompter != null);
+    } catch (error) {
+      // Device/hotkey errors can occur after persistence. Restore the actual state.
+      S.settings = await api.settings().catch(() => S.settings);
+      refresh("settings");
+      throw error;
+    }
+  });
+  pending = write.catch(() => {});
+  return write;
 }
 
-/** A project whose language does not fit its text (an old one, made when the language came
- *  from the style) is put right when it opens. Returns the new language, or null. */
-export async function healLanguage(guess: (text: string) => string | null): Promise<string | null> {
-  const p = S.project;
-  if (!p) return null;
-  const g = guess(p.text);
-  if (!g || g === p.language || p.language === "auto") return null;
-  try {
-    const fixed = await api.setProjectLanguage(g);
-    p.language = fixed.language;
-    return g;
-  } catch {
-    return null;
-  }
+export function acceptsChanges() {
+  return S.state?.mode === "idle" && !S.state.pending && !S.state.exporting;
+}
+
+export async function activateProject(project: Project | null) {
+  const state = await api.state();
+  // Two open requests can complete in either order. The native session
+  // owns the current directory and must agree with the displayed script.
+  if ((project?.dir ?? null) !== state.project_dir) return false;
+  S.project = project;
+  S.state = state;
+  syncStyle();
+  refresh("project");
+  refresh("state");
+  return true;
 }
 
 export function tolerance(): number {
   return (S.settings.rules.tempo_tolerance_pct ?? S.style?.tempo.tolerance_pct ?? 20) / 100;
-}
-
-export function bestTake(p: Project, phrase: number) {
-  const ts = p.takes.filter((t) => t.phrase === phrase && t.good);
-  return ts.find((t) => t.forced) ?? ts.sort((a, b) => b.verdict.score - a.verdict.score)[0] ?? null;
 }

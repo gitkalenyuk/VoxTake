@@ -5,7 +5,7 @@ use crate::align::HeardWord;
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ProviderInfo {
@@ -18,11 +18,11 @@ pub struct ProviderInfo {
 }
 
 pub const PROVIDERS: &[(&str, &str, &[&str], bool, &str)] = &[
-    ("deepgram", "Deepgram", &["nova-3", "nova-2"], false, "Найшвидший, добре для живої підсвітки"),
-    ("groq", "Groq (Whisper)", &["whisper-large-v3-turbo", "whisper-large-v3"], false, "Whisper Large за частки секунди"),
+    ("deepgram", "Deepgram", &["nova-3", "nova-2"], false, "Nova з часовими позначками слів"),
+    ("groq", "Groq (Whisper)", &["whisper-large-v3-turbo", "whisper-large-v3"], false, "Whisper Large і Turbo"),
     ("openai", "OpenAI", &["whisper-1"], false, "Whisper від OpenAI, слова з часом"),
-    ("elevenlabs", "ElevenLabs Scribe", &["scribe_v1"], false, "Висока точність, 99 мов"),
-    ("assemblyai", "AssemblyAI", &["universal", "best", "nano"], false, "Повільніше, краще для підсумкової перевірки"),
+    ("elevenlabs", "ElevenLabs Scribe", &["scribe_v2", "scribe_v1"], false, "Транскрипція без позначок звукових подій"),
+    ("assemblyai", "AssemblyAI", &["universal-2", "assemblyai-stt-3-7"], false, "Асинхронна перевірка дубля"),
     ("azure", "Azure Speech", &["fast-transcription"], true, "Потрібен регіон ресурсу, напр. westeurope"),
     ("google", "Google Speech-to-Text", &["latest_long", "default"], false, "API-ключ Google Cloud"),
 ];
@@ -36,14 +36,29 @@ pub struct CloudCfg {
 
 const SERVICE: &str = "VoxTake";
 
+pub fn valid_region(region: &str) -> bool {
+    let s = region.trim();
+    !s.is_empty() && s.len() <= 63 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+}
+
 pub fn get_key(provider: &str) -> Option<String> {
+    if !is_provider(provider) {
+        return None;
+    }
+    read_credential(provider)
+}
+
+fn read_credential(provider: &str) -> Option<String> {
     keyring::Entry::new(SERVICE, provider).ok()?.get_password().ok().filter(|k| !k.is_empty())
 }
 
 pub fn set_key(provider: &str, key: &str) -> Result<()> {
     let e = keyring::Entry::new(SERVICE, provider)?;
     if key.is_empty() {
-        let _ = e.delete_credential();
+        match e.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => {}
+            Err(error) => return Err(error.into()),
+        }
     } else {
         e.set_password(key)?;
     }
@@ -84,17 +99,55 @@ fn locale(lang: Option<&str>) -> String {
 }
 
 fn client() -> Result<reqwest::blocking::Client> {
-    Ok(reqwest::blocking::Client::builder().timeout(Duration::from_secs(120)).user_agent("VoxTake/0.1").build()?)
+    Ok(reqwest::blocking::Client::builder()
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(120))
+        .user_agent(concat!("VoxTake/", env!("CARGO_PKG_VERSION")))
+        .build()?)
+}
+
+/// Error bodies may echo a credential, the transcript or an upload URL.
+fn check_status(status: reqwest::StatusCode) -> Result<()> {
+    if status.is_success() {
+        return Ok(());
+    }
+    let message = match status.as_u16() {
+        401 | 403 => "Перевір API-ключ і права доступу",
+        402 => "Перевір стан оплати у провайдера",
+        408 | 504 => "Сервіс не встиг обробити запит",
+        413 => "Аудіо завелике для цього сервісу",
+        429 => "Вичерпано ліміт запитів або кредитів",
+        500..=599 => "Сервіс тимчасово недоступний",
+        _ => "Запит відхилено. Перевір модель, мову й налаштування сервісу",
+    };
+    Err(anyhow!("{message} (HTTP {})", status.as_u16()))
 }
 
 fn check(resp: reqwest::blocking::Response) -> Result<Value> {
-    let status = resp.status();
-    let body = resp.text().unwrap_or_default();
-    if !status.is_success() {
-        let short: String = body.chars().take(240).collect();
-        return Err(anyhow!("{status}: {short}"));
+    check_status(resp.status())?;
+    serde_json::from_slice(&resp.bytes()?).context("відповідь не JSON")
+}
+
+fn assembly_request(url: &str, model: &str, lang: Option<&str>) -> Value {
+    // Older projects used the retired singular speech_model parameter.
+    let models: &[&str] = match model {
+        "assemblyai-stt-3-7" => &["assemblyai-stt-3-7", "universal-2"],
+        _ => &["universal-2"],
+    };
+    let mut body = serde_json::json!({ "audio_url": url, "speech_models": models, "punctuate": true });
+    match lang {
+        Some(l) => body["language_code"] = l.into(),
+        None => body["language_detection"] = true.into(),
     }
-    serde_json::from_str(&body).context("відповідь не JSON")
+    body
+}
+
+fn remaining(deadline: Instant) -> Result<Duration> {
+    deadline.checked_duration_since(Instant::now())
+        .filter(|t| !t.is_zero())
+        .context("AssemblyAI не встигла обробити запис за 120 с")
 }
 
 fn f(v: &Value) -> f32 {
@@ -111,11 +164,10 @@ pub fn transcribe(provider: &str, cfg: &CloudCfg, key: &str, audio: &[f32], lang
     let c = client()?;
     let words = match provider {
         "deepgram" => {
-            let mut url = format!("https://api.deepgram.com/v1/listen?model={model}&punctuate=true&smart_format=true");
-            match lang {
-                Some(l) => url.push_str(&format!("&language={l}")),
-                None => url.push_str("&detect_language=true"),
-            }
+            let mut url = reqwest::Url::parse("https://api.deepgram.com/v1/listen?punctuate=true&smart_format=true")?;
+            url.query_pairs_mut().append_pair("model", model).append_pair(
+                if lang.is_some() { "language" } else { "detect_language" }, lang.unwrap_or("true")
+            );
             let v = check(c.post(url).header("Authorization", format!("Token {key}")).header("Content-Type", "audio/wav").body(wav16(audio)?).send()?)?;
             v["results"]["channels"][0]["alternatives"][0]["words"]
                 .as_array()
@@ -161,28 +213,26 @@ pub fn transcribe(provider: &str, cfg: &CloudCfg, key: &str, audio: &[f32], lang
                 .collect()
         }
         "assemblyai" => {
-            let up = check(c.post("https://api.assemblyai.com/v2/upload").header("Authorization", key).body(wav16(audio)?).send()?)?;
+            let deadline = Instant::now() + Duration::from_secs(120);
+            let up = check(c.post("https://api.assemblyai.com/v2/upload").header("Authorization", key)
+                .header("Content-Type", "application/octet-stream").body(wav16(audio)?).timeout(remaining(deadline)?).send()?)?;
             let url = up["upload_url"].as_str().ok_or_else(|| anyhow!("AssemblyAI: немає upload_url"))?;
-            let mut body = serde_json::json!({ "audio_url": url, "speech_model": model, "punctuate": true });
-            match lang {
-                Some(l) => body["language_code"] = l.into(),
-                None => body["language_detection"] = true.into(),
-            }
-            let job = check(c.post("https://api.assemblyai.com/v2/transcript").header("Authorization", key).json(&body).send()?)?;
-            let id = job["id"].as_str().ok_or_else(|| anyhow!("AssemblyAI: немає id"))?.to_string();
-            let mut done = Value::Null;
-            for _ in 0..240 {
-                std::thread::sleep(Duration::from_millis(500));
-                let v = check(c.get(format!("https://api.assemblyai.com/v2/transcript/{id}")).header("Authorization", key).send()?)?;
+            let body = assembly_request(url, model, lang);
+            let job = check(c.post("https://api.assemblyai.com/v2/transcript").header("Authorization", key)
+                .json(&body).timeout(remaining(deadline)?).send()?)?;
+            let id = job["id"].as_str().filter(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'))
+                .context("AssemblyAI не повернула коректний номер запиту")?;
+            let done = loop {
+                std::thread::sleep(remaining(deadline)?.min(Duration::from_millis(500)));
+                let v = check(c.get(format!("https://api.assemblyai.com/v2/transcript/{id}")).header("Authorization", key)
+                    .timeout(remaining(deadline)?).send()?)?;
                 match v["status"].as_str() {
-                    Some("completed") => {
-                        done = v;
-                        break;
-                    }
-                    Some("error") => return Err(anyhow!("AssemblyAI: {}", v["error"])),
-                    _ => {}
+                    Some("completed") => break v,
+                    Some("queued" | "processing") => {}
+                    Some("error") => return Err(anyhow!("AssemblyAI не вдалося розпізнати запис")),
+                    _ => return Err(anyhow!("AssemblyAI повернула невідомий стан запиту")),
                 }
-            }
+            };
             done["words"]
                 .as_array()
                 .cloned()
@@ -192,15 +242,15 @@ pub fn transcribe(provider: &str, cfg: &CloudCfg, key: &str, audio: &[f32], lang
                 .collect()
         }
         "azure" => {
-            if cfg.region.is_empty() {
-                return Err(anyhow!("Azure: вкажи регіон ресурсу"));
+            if !valid_region(&cfg.region) {
+                return Err(anyhow!("Azure: вкажи код регіону ресурсу, наприклад westeurope"));
             }
-            let url = format!("https://{}.api.cognitive.microsoft.com/speechtotext/transcriptions:transcribe?api-version=2024-11-15", cfg.region.trim());
+            let url = format!("https://{}.api.cognitive.microsoft.com/speechtotext/transcriptions:transcribe?api-version=2025-10-15", cfg.region.trim());
             let locales: Vec<String> = match lang {
                 Some(l) => vec![locale(Some(l))],
                 None => ["en-US", "uk-UA", "ru-RU", "it-IT"].iter().map(|s| s.to_string()).collect(),
             };
-            let def = serde_json::json!({ "locales": locales, "profanityFilterMode": "None", "wordLevelTimestampsEnabled": true });
+            let def = serde_json::json!({ "locales": locales, "profanityFilterMode": "None" });
             let form = reqwest::blocking::multipart::Form::new()
                 .part("audio", reqwest::blocking::multipart::Part::bytes(wav16(audio)?).file_name("take.wav").mime_str("audio/wav")?)
                 .text("definition", def.to_string());
@@ -229,7 +279,7 @@ pub fn transcribe(provider: &str, cfg: &CloudCfg, key: &str, audio: &[f32], lang
                 }
                 let pcm: Vec<u8> = chunk.iter().flat_map(|s| ((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()).collect();
                 let body = serde_json::json!({ "config": config, "audio": { "content": base64::engine::general_purpose::STANDARD.encode(pcm) } });
-                let v = check(c.post(format!("https://speech.googleapis.com/v1/speech:recognize?key={key}")).json(&body).send()?)?;
+                let v = check(c.post("https://speech.googleapis.com/v1/speech:recognize").header("x-goog-api-key", key).json(&body).send()?)?;
                 let secs = |s: &Value| s.as_str().unwrap_or("0s").trim_end_matches('s').parse::<f32>().unwrap_or(0.0);
                 for r in v["results"].as_array().cloned().unwrap_or_default() {
                     for w in r["alternatives"][0]["words"].as_array().cloned().unwrap_or_default() {
@@ -264,24 +314,57 @@ pub fn tts(engine: &str, key: &str, voice: &str, text: &str, manner: &str, speed
             .send()?,
         other => return Err(anyhow!("невідомий синтезатор {other}")),
     };
-    let status = resp.status();
-    if !status.is_success() {
-        let body: String = resp.text().unwrap_or_default().chars().take(240).collect();
-        return Err(anyhow!("{status}: {body}"));
-    }
+    check_status(resp.status())?;
     Ok(resp.bytes()?.to_vec())
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn assembly_uses_supported_models_and_language_options() {
+        for id in ["", "best", "nano", "universal", "universal-2"] {
+            let body = super::assembly_request("sample", id, Some("uk"));
+            assert_eq!(body["speech_models"], serde_json::json!(["universal-2"]));
+            assert_eq!(body["language_code"], "uk");
+            assert!(body.get("speech_model").is_none() && body.get("language_detection").is_none());
+        }
+        let body = super::assembly_request("sample", "assemblyai-stt-3-7", None);
+        assert_eq!(body["speech_models"], serde_json::json!(["assemblyai-stt-3-7", "universal-2"]));
+        assert_eq!(body["language_detection"], true);
+        assert!(body.get("language_code").is_none());
+    }
+
+    #[test]
+    fn timeouts_and_http_failures_are_not_empty_transcripts() {
+        use super::{Duration, Instant, check_status, remaining};
+        assert!(remaining(Instant::now()).is_err());
+        assert!(remaining(Instant::now() + Duration::from_secs(10)).is_ok());
+        assert!(check_status(reqwest::StatusCode::OK).is_ok());
+        for code in [301, 400, 401, 403, 413, 429, 504] {
+            let error = check_status(reqwest::StatusCode::from_u16(code).unwrap()).unwrap_err();
+            assert!(error.to_string().contains(&format!("HTTP {code}")));
+        }
+    }
+
+    #[test]
+    fn region_accepts_only_resource_codes() {
+        assert!(super::valid_region("westeurope"));
+        assert!(super::valid_region("eastus2"));
+        for bad in ["", " ", "north europe", "region.example", "region/", "region?"] {
+            assert!(!super::valid_region(bad));
+        }
+    }
     /// touches the real credential store: cargo test --lib keyring_roundtrip -- --ignored
     #[test]
     #[ignore]
     fn keyring_roundtrip() {
-        super::set_key("voxtake-selftest", "abc123").unwrap();
-        assert_eq!(super::get_key("voxtake-selftest").as_deref(), Some("abc123"));
-        super::set_key("voxtake-selftest", "").unwrap();
-        assert_eq!(super::get_key("voxtake-selftest"), None);
+        let id = format!("selftest-{}-{}", std::process::id(), chrono::Utc::now().timestamp_micros());
+        assert!(super::read_credential(&id).is_none());
+        super::set_key(&id, "voxtake-test").unwrap();
+        let result = super::read_credential(&id);
+        super::set_key(&id, "").unwrap();
+        assert_eq!(result.as_deref(), Some("voxtake-test"));
+        assert_eq!(super::read_credential(&id), None);
     }
 
     #[test]

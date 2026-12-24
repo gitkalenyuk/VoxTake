@@ -1,6 +1,6 @@
 [package]
 name = "voxtake"
-version = "1.0.0"
+version = "2.0.0"
 description = "VoxTake: karaoke-style voiceover recorder with live style checking"
 authors = ["VoxTake"]
 edition = "2024"
@@ -23,6 +23,7 @@ anyhow = "1"
 parking_lot = "0.12"
 cpal = "0.16"
 hound = "3.5"
+tempfile = "3"
 whisper-rs = "0.15"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "blocking", "multipart", "json"] }
 futures-util = "0.3"

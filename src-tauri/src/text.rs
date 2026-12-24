@@ -100,6 +100,9 @@ fn tokenize(text: &str) -> Vec<WordMark> {
             // a lone dash or punctuation: a short pause after the previous word
             if let Some(last) = out.last_mut() {
                 last.pause_after = last.pause_after.max(pause_of(tok).max(1));
+                last.text.push(' ');
+                last.text.push_str(tok);
+                sentence_start = last.pause_after == 2;
             }
             continue;
         }
@@ -228,39 +231,57 @@ pub fn phrases_from_texts(texts: &[String], rate: f32) -> Vec<Phrase> {
     texts.iter().enumerate().map(|(i, t)| phrase_from_text(t, i, rate)).collect()
 }
 
-/// Convert SRT/VTT subtitles into clean script paragraphs, or return plain text unchanged.
+pub fn decode_script(bytes: &[u8]) -> anyhow::Result<String> {
+    let raw = if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
+        anyhow::ensure!(bytes.len().is_multiple_of(2), "Неповний текст UTF-16");
+        let decode = if bytes[0] == 0xff { u16::from_le_bytes } else { u16::from_be_bytes };
+        let codes: Vec<_> = bytes[2..].as_chunks::<2>().0.iter().copied().map(decode).collect();
+        String::from_utf16(&codes)?
+    } else {
+        std::str::from_utf8(bytes)
+            .map_err(|_| anyhow::anyhow!("Збережи файл у UTF-8 або UTF-16 із позначкою кодування"))?
+            .to_owned()
+    };
+    Ok(strip_subtitles(&raw))
+}
+
+fn cue_timing(line: &str) -> bool {
+    let Some((a, b)) = line.split_once("-->") else { return false };
+    let timestamp = |s: &str| {
+        let value = s.split_whitespace().next().unwrap_or_default();
+        value.contains(':') && value.chars().all(|c| c.is_ascii_digit() || matches!(c, ':' | ',' | '.'))
+    };
+    timestamp(a) && timestamp(b)
+}
+
+/// Keep cue contents (including all-digit lines) and ignore metadata, IDs and notes.
 pub fn strip_subtitles(raw: &str) -> String {
     let trimmed = raw.trim_start_matches('\u{feff}');
-    let lines: Vec<&str> = trimmed.lines().collect();
-    let looks_sub = lines.iter().any(|l| l.contains("-->")) || trimmed.trim_start().starts_with("WEBVTT");
-    if !looks_sub {
-        return raw.to_string();
+    if !trimmed.lines().any(cue_timing) {
+        return trimmed.to_owned();
     }
     let mut out: Vec<String> = Vec::new();
     let mut cur: Vec<String> = Vec::new();
-    let mut skip_header = trimmed.trim_start().starts_with("WEBVTT");
-    for line in lines {
+    let mut in_cue = false;
+    let mut note = false;
+    for line in trimmed.lines() {
         let l = line.trim();
-        if skip_header {
-            if l.is_empty() {
-                skip_header = false;
-            }
-            continue;
+        if !in_cue && matches!(l.split_whitespace().next(), Some("NOTE" | "STYLE" | "REGION")) {
+            note = true;
         }
-        if l.is_empty() {
+        if l.is_empty() || (!note && cue_timing(l)) {
             if !cur.is_empty() {
                 out.push(cur.join(" "));
                 cur.clear();
             }
+            in_cue = !l.is_empty();
+            note = false;
             continue;
         }
-        if l.contains("-->") || l.chars().all(|c| c.is_ascii_digit()) {
+        if !in_cue {
             continue;
         }
-        if l.starts_with("NOTE") || l.starts_with("STYLE") || l.starts_with("REGION") {
-            continue;
-        }
-        let clean = strip_angle_tags(l);
+        let clean = strip_angle_tags(l).replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
         let clean = clean.trim();
         if !clean.is_empty() {
             cur.push(clean.to_string());
@@ -334,5 +355,20 @@ mod tests {
         assert_eq!(strip_subtitles(vtt), "Привіт світ!");
         let plain = "Звичайний текст без субтитрів.";
         assert_eq!(strip_subtitles(plain), plain);
+    }
+
+    #[test]
+    fn keeps_numbers_and_ignores_vtt_blocks_and_labels() {
+        let raw = "WEBVTT\r\n\r\nNOTE приватна примітка\r\nне читати\r\n\r\nintro\r\n00:01.000 --> 00:02.500 align:start\r\n2026\r\n\r\nnext\r\n00:04.000 --> 00:05.000\r\nІван &amp; Марія";
+        assert_eq!(strip_subtitles(raw), "2026\nІван & Марія");
+        assert_eq!(strip_subtitles("\u{feff}Текст --> фінал"), "Текст --> фінал");
+    }
+
+    #[test]
+    fn reads_windows_utf16_and_keeps_standalone_punctuation() {
+        let bytes: Vec<_> = "\u{feff}Голос — це ти.".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let decoded = decode_script(&bytes).unwrap();
+        assert_eq!(phrase_from_text(&decoded, 0, 5.).text, "Голос — це ти.");
+        assert!(decode_script(&[255, 254, 1]).is_err());
     }
 }

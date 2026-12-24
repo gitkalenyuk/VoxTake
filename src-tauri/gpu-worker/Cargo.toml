@@ -1,6 +1,6 @@
 [package]
 name = "voxtake-gpu"
-version = "0.1.0"
+version = "2.0.0"
 edition = "2024"
 description = "VoxTake GPU recogniser: whisper.cpp on CUDA / Vulkan / Metal, JSON lines over stdin/stdout"
 

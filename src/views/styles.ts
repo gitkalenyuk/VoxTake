@@ -1,9 +1,9 @@
 // Styles: cards with a small "signature", a slider editor in a drawer, a style from audio.
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { ask, open, save } from "../dialogs";
 import { api, LANGS, type Style } from "../api";
 import { $, esc, guard, icon, toast } from "../ui";
 import * as player from "../player";
-import { S, refresh, syncStyle } from "../store";
+import { S, acceptsChanges, refresh, syncStyle } from "../store";
 
 type Slider = { path: string; label: string; min: number; max: number; step: number; unit: string; group: string };
 
@@ -35,7 +35,7 @@ export function initStyles(onChange: () => void) {
   langSel.innerHTML = LANGS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("");
 
   function card(s: Style) {
-    const tempo = Math.min(100, ((s.tempo.syllables_per_sec - 2.5) / 7) * 100);
+    const tempo = Math.max(0, Math.min(100, ((s.tempo.syllables_per_sec - 2.5) / 7) * 100));
     const pitch = Math.min(100, (s.pitch.range_semitones / 18) * 100);
     const pause = Math.min(100, (s.pauses.between_phrases_max_sec / 1.4) * 100);
     return `<button class="card link ${editing?.id === s.id ? "is-sel" : ""}" data-id="${esc(s.id)}">
@@ -51,23 +51,25 @@ export function initStyles(onChange: () => void) {
 
   function draw() {
     const q = query.trim().toLowerCase();
-    const hit = (s: Style) => !q || s.name.toLowerCase().includes(q);
+    const hit = (s: Style) => !q || [s.name, s.language, s.source].some(t => t?.toLowerCase().includes(q));
     const user = S.styles.filter((s) => !s.builtin && hit(s));
     $("styles-user-title").hidden = !user.length;
     $("style-cards-user").innerHTML = user.map(card).join("");
     const built = S.styles.filter((s) => s.builtin && hit(s));
-    $("style-cards").innerHTML = built.length ? built.map(card).join("") : `<p class="empty">Нічого не знайдено.</p>`;
+    $("style-cards").innerHTML = built.length || user.length ? built.map(card).join("") : `<p class="empty">Немає стилів за цим запитом.</p>`;
     document.querySelectorAll<HTMLElement>("#view-styles .card[data-id]").forEach((c) => c.addEventListener("click", () => edit(S.styles.find((s) => s.id === c.dataset.id)!)));
     document.querySelector(".styles-layout")!.classList.toggle("has-drawer", !!editing);
   }
 
   function close() {
+    player.stop();
     editing = null;
     $("style-editor").hidden = true;
     draw();
   }
 
   function edit(s: Style) {
+    player.stop();
     editing = structuredClone(s);
     const ratio = s.tempo.words_per_min > 0 ? s.tempo.words_per_min / s.tempo.syllables_per_sec : 60 / 2.3;
     const box = $("style-editor");
@@ -75,8 +77,8 @@ export function initStyles(onChange: () => void) {
     let group = "";
     box.innerHTML = `
       <div class="drawer-h"><input type="text" id="ed-name" value="${esc(editing.name)}" aria-label="Назва стилю" /><button class="btn btn-ghost btn-icon" id="ed-close" aria-label="Закрити">${icon("x")}</button></div>
-      <div class="sub">${s.builtin ? "Вбудований: зміни збережуться як твоя копія" : "Твій стиль"} · <span id="ed-wpm"></span></div>
-      <div class="ref-box">${icon("ear")}<span>${s.has_reference ? "Аудіо-зразки прив'язані: на сцені працює кнопка «Референс»." : "Прив'яжи аудіо в цьому стилі, щоб слухати зразки фраз на сцені."}</span>
+      <div class="sub">${s.builtin ? "Зміни збережуться у твоїй копії" : "Твій стиль"} · <span id="ed-wpm"></span></div>
+      <div class="ref-box">${icon("ear")}<span>${s.has_reference ? "Зразки можна слухати у студії кнопкою «Референс»." : "Додай запис голосу, щоб порівнювати подачу у студії."}</span>
         ${s.has_reference ? `<button class="btn btn-sm" id="ed-ref-play">${icon("play")}Зразок</button>` : ""}
         <button class="btn btn-sm" id="ed-ref">${icon("upload")}${s.has_reference ? "Замінити" : "Аудіо"}</button></div>
       ${SLIDERS.map((sl, i) => {
@@ -96,7 +98,11 @@ export function initStyles(onChange: () => void) {
         $(`out-${i}`).textContent = `${sl.step < 1 ? v.toFixed(sl.step < 0.1 ? 2 : 1) : v} ${sl.unit}`;
         ($(`sl-${i}`) as HTMLInputElement).style.setProperty("--fill", `${((v - sl.min) / (sl.max - sl.min)) * 100}%`);
       });
-      $("ed-wpm").textContent = `≈ ${Math.round(editing!.tempo.syllables_per_sec * ratio)} слів/хв`;
+      const invalid = editing!.phrasing.phrase_len_sec_min > editing!.phrasing.phrase_len_sec_max;
+      const saveButton = $<HTMLButtonElement>("ed-save");
+      saveButton.disabled = invalid;
+      saveButton.title = invalid ? "Мінімальна тривалість перевищує максимальну" : "";
+      $("ed-wpm").textContent = invalid ? saveButton.title : `≈ ${Math.round(editing!.tempo.syllables_per_sec * ratio)} слів/хв`;
     };
     SLIDERS.forEach((sl, i) =>
       $(`sl-${i}`).addEventListener("input", (e) => {
@@ -107,13 +113,17 @@ export function initStyles(onChange: () => void) {
     show();
     $("ed-close").addEventListener("click", close);
     $("ed-reset").addEventListener("click", () => edit(s));
-    $("ed-ref-play")?.addEventListener("click", () => player.sampleRef(s, 4));
+    $("ed-ref-play")?.addEventListener("click", () => {
+      if (S.state?.mode === "recording") return toast("Спершу зупини запис");
+      void player.sampleRef(s, 4);
+    });
     $("ed-ref").addEventListener("click", async () => {
-      const path = await pickAudio();
-      if (!path) return;
+      const audio = await pickAudio();
+      if (!audio) return;
+      if (s.has_reference && !await ask("Замінити попередні аудіозразки для цього стилю?", { title: s.name, okLabel: "Замінити", cancelLabel: "Скасувати" })) return;
       const b = $("ed-ref") as HTMLButtonElement;
       b.disabled = true;
-      const n = await guard(api.attachReference(s.id, path, s.language || "auto"));
+      const n = await guard(api.attachReference(s.id, audio.path, s.language || "auto", audio.engine));
       b.disabled = false;
       if (n == null) return;
       toast(`Аудіо прив'язано: ${n} фраз-зразків`, "ok");
@@ -123,19 +133,24 @@ export function initStyles(onChange: () => void) {
     });
     $("ed-save").addEventListener("click", async () => {
       const out = structuredClone(editing!);
-      out.name = ($("ed-name") as HTMLInputElement).value.trim() || out.name;
+      out.name = $<HTMLInputElement>("ed-name").value.trim();
+      if (!out.name) { $("ed-name").focus(); return toast("Вкажи назву стилю"); }
       out.tempo.words_per_min = Math.round(out.tempo.syllables_per_sec * ratio);
       const half = out.pitch.range_semitones / 24;
       out.pitch.f0_p10_hz = Math.round(out.pitch.f0_median_hz * 2 ** -half);
       out.pitch.f0_p90_hz = Math.round(out.pitch.f0_median_hz * 2 ** half);
       if (s.builtin) {
-        out.id = `${s.id}-my-${Date.now().toString(36).slice(-4)}`;
+        out.id = `${s.id.slice(0, 40)}-my-${Date.now().toString(36)}`;
         if (out.name === s.name) out.name = `${s.name} (мій)`;
         out.source = `копія «${s.name}»`;
         out.builtin = false;
         out.has_reference = false;
       }
-      if (!(await guard(api.saveStyle(out)))) return;
+      const button = $<HTMLButtonElement>("ed-save");
+      button.disabled = true;
+      const savedStyle = await guard(api.saveStyle(out));
+      button.disabled = false;
+      if (!savedStyle) return;
       await reload();
       const saved = S.styles.find((x) => x.id === out.id);
       if (saved) edit(saved);
@@ -147,7 +162,9 @@ export function initStyles(onChange: () => void) {
     });
     $("ed-del")?.addEventListener("click", async () => {
       if (S.project?.style_id === s.id) return toast("Цей стиль використовує відкритий проєкт");
-      await guard(api.deleteStyle(s.id));
+      if (!await ask(`Видалити стиль «${s.name}»${s.has_reference ? " та його аудіозразки" : ""}?`, { title: "Видалити стиль", kind: "warning", okLabel: "Видалити", cancelLabel: "Скасувати" })) return;
+      if (!await guard(api.deleteStyle(s.id).then(() => true))) return;
+      player.stop();
       editing = null;
       box.hidden = true;
       await reload();
@@ -156,9 +173,15 @@ export function initStyles(onChange: () => void) {
     draw();
   }
 
-  async function pickAudio(): Promise<string | null> {
+  async function pickAudio(): Promise<{ path: string; engine: string } | null> {
+    if (!acceptsChanges() || S.state?.loading_model) {
+      toast("Зупини запис і дочекайся завершення обробки");
+      return null;
+    }
+    const engine = S.settings.stt_engine;
+    if (engine !== "local" && !await ask(`Для аналізу голосу VoxTake надішле вибраний запис у ${engine}. Для роботи без передавання файлу вибери локальну модель Whisper.`, { title: "Хмарне розпізнавання", okLabel: "Обрати файл", cancelLabel: "Скасувати" })) return null;
     const path = await open({ multiple: false, filters: [{ name: "Аудіо", extensions: ["mp3", "wav", "flac", "ogg", "m4a", "aac"] }] });
-    return typeof path === "string" ? path : null;
+    return typeof path === "string" ? { path, engine } : null;
   }
 
   $("style-search").addEventListener("input", (e) => {
@@ -177,13 +200,13 @@ export function initStyles(onChange: () => void) {
   });
 
   $("b-import").addEventListener("click", async () => {
-    const path = await pickAudio();
-    if (!path) return;
+    const audio = await pickAudio();
+    if (!audio) return;
     const b = $("b-import") as HTMLButtonElement;
     const html = b.innerHTML;
     b.disabled = true;
     b.innerHTML = `<span class="spin"></span>Аналізую аудіо…`;
-    const st = await guard(api.extractStyle(path, ($("imp-name") as HTMLInputElement).value, langSel.value));
+    const st = await guard(api.extractStyle(audio.path, ($("imp-name") as HTMLInputElement).value, langSel.value, audio.engine));
     b.disabled = false;
     b.innerHTML = html;
     if (!st) return;
@@ -201,5 +224,5 @@ export function initStyles(onChange: () => void) {
     draw();
   }
 
-  return { show: draw, reload };
+  return { show: draw, reload, leave() { player.stop(); } };
 }

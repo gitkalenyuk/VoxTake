@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <title>VoxTake</title>
+  <defs>
+    <linearGradient id="lilac" x1="185" y1="48" x2="844" y2="1000" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#947FFF"/>
+      <stop offset=".45" stop-color="#7659FA"/>
+      <stop offset="1" stop-color="#4F32D9"/>
+    </linearGradient>
+    <linearGradient id="glaze" x1="0" y1="0" x2="0" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF" stop-opacity=".45"/>
+      <stop offset=".58" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="1" stop-color="#281098" stop-opacity=".32"/>
+    </linearGradient>
+    <path id="wave" d="M212 457V567 M362 311V713 M512 217V807 M662 354V670 M812 449V575" stroke-width="84" stroke-linecap="round"/>
+  </defs>
+  <rect x="36" y="36" width="952" height="952" rx="271" fill="url(#lilac)"/>
+  <rect x="43" y="43" width="938" height="938" rx="264" stroke="url(#glaze)" stroke-width="14"/>
+  <use href="#wave" transform="translate(0 13)" stroke="#3419C9" opacity=".27"/>
+  <use href="#wave" stroke="white"/>
+</svg>

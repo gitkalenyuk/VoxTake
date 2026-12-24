@@ -1,4 +1,4 @@
-# Builds VoxTake installers for Windows (x64 + CUDA worker) and macOS (Apple Silicon + Intel, Metal built in).
+# Build and validate every package before making a release visible.
 name: Release Build
 
 on:
@@ -7,55 +7,64 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.0.0)"
+        description: "Release tag matching package.json (default is the current version)"
+        type: string
         required: false
-        default: "v1.0.0"
+        default: ""
+      publish:
+        description: "Publish this verified build on GitHub Releases"
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  create-release:
+  prepare:
     runs-on: ubuntu-latest
     outputs:
+      version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
       - id: meta
         shell: bash
-        run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            TAG="${{ github.event.inputs.tag }}"
-          else
-            TAG="${{ github.ref_name }}"
-          fi
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-      - name: Ensure GitHub Release exists
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.meta.outputs.tag }}
+          REQUESTED_TAG: ${{ inputs.tag }}
         run: |
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" \
-              --title "VoxTake $TAG" \
-              --notes-file - <<'EOF'
-          ## VoxTake — Open-Source Караоке-студія озвучки з AI
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$(node -p "require('./src-tauri/tauri.conf.json').version")" == "$version" ]]
+          for crate in src-tauri src-tauri/gpu-worker; do
+            grep -Fxq "version = \"$version\"" "$crate/Cargo.toml"
+          done
+          tag="${REQUESTED_TAG:-v$version}"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then tag="$GITHUB_REF_NAME"; fi
+          [[ "$tag" == "v$version" ]] || { echo "::error::Release tag must be v$version"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
-          - **Windows (x64):** інсталятор `*-setup.exe` із вбудованим GPU-воркером NVIDIA CUDA
-          - **macOS (Apple Silicon / Intel):** `.dmg` із вбудованим прискоренням Apple Metal
-
-          ### Примітка для macOS
-          Збірка відкритого коду без платного Apple Developer підпису. Після перенесення `VoxTake.app` у **Програми (Applications)** виконай у Терміналі:
-          ```bash
-          xattr -cr /Applications/VoxTake.app
-          ```
-
-          🌐 **Сайт проєкту:** https://gitkalenyuk.github.io/VoxTake/
-          EOF
-          fi
+  interface:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium --only-shell
+      - run: npm test
 
   windows:
-    needs: create-release
+    needs: prepare
     runs-on: windows-2022
     env:
       CMAKE_CUDA_ARCHITECTURES: "61-virtual;75-real;86-real;89-real"
@@ -89,30 +98,49 @@ jobs:
           $env:CMAKE_CUDA_COMPILER = "$($env:CUDA_PATH -replace '\\','/')/bin/nvcc.exe"
           $env:CUDAToolkit_ROOT = $env:CUDA_PATH
           $env:CMAKE_CUDA_FLAGS = "-allow-unsupported-compiler"
-          cargo build --release --features cuda --manifest-path src-tauri/gpu-worker/Cargo.toml
+          cargo build --locked --release --features cuda --manifest-path src-tauri/gpu-worker/Cargo.toml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item src-tauri/gpu-worker/target/release/voxtake-gpu.exe src-tauri/binaries/voxtake-gpu-cuda.exe
       - run: npm ci
-      - uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: cargo test --locked --lib
+        working-directory: src-tauri
+      - run: npm run tauri build -- --bundles nsis
+      - name: Assemble offline ZIP and verify both Windows packages
+        shell: pwsh
+        run: |
+          $file = Join-Path $env:RUNNER_TEMP 'ggml-small-q5_1.bin'
+          curl.exe --fail --location --retry 4 --retry-all-errors --output $file 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/package-windows.ps1 -ModelPath $file
+          ./scripts/verify-windows.ps1
+      - uses: actions/upload-artifact@v4
         with:
-          args: --bundles nsis
-          tagName: ${{ needs.create-release.outputs.tag }}
-          releaseName: VoxTake ${{ needs.create-release.outputs.tag }}
-          releaseDraft: false
+          name: package-windows
+          retention-days: 10
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            release/*.exe
+            release/*.zip
 
   macos:
-    needs: create-release
+    needs: prepare
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15        # Apple Silicon (M1/M2/M3/M4)
+          - runner: macos-15
             target: aarch64-apple-darwin
-          - runner: macos-15-intel  # Intel x86_64
+            arch: aarch64
+          - runner: macos-15-intel
             target: x86_64-apple-darwin
+            arch: x64
     runs-on: ${{ matrix.runner }}
+    env:
+      TARGET: ${{ matrix.target }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      ARCH: ${{ matrix.arch }}
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -122,19 +150,70 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - name: cmake and libclang for whisper.cpp
+      - name: Portable whisper.cpp with Metal
         run: |
           command -v cmake >/dev/null 2>&1 || brew install cmake
-          echo 'set(GGML_NATIVE OFF CACHE BOOL "Portable macOS build" FORCE)' > /tmp/ggml_portable.cmake
-          echo "CMAKE_PROJECT_INCLUDE=/tmp/ggml_portable.cmake" >> $GITHUB_ENV
-          echo "CMAKE=$(command -v cmake)" >> $GITHUB_ENV
-          echo "LIBCLANG_PATH=$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib" >> $GITHUB_ENV
+          echo 'set(GGML_NATIVE OFF CACHE BOOL "Portable macOS build" FORCE)' > "$RUNNER_TEMP/ggml_portable.cmake"
+          echo "CMAKE_PROJECT_INCLUDE=$RUNNER_TEMP/ggml_portable.cmake" >> "$GITHUB_ENV"
+          echo "CMAKE=$(command -v cmake)" >> "$GITHUB_ENV"
+          echo "LIBCLANG_PATH=$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib" >> "$GITHUB_ENV"
       - run: npm ci
-      - uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build native DMG
+        run: npm run tauri build -- --target "$TARGET" --bundles dmg
+      - name: Check signature, architecture, resources and permissions on mounted DMG
+        run: |
+          image="src-tauri/target/$TARGET/release/bundle/dmg/VoxTake_${VERSION}_${ARCH}.dmg"
+          bash scripts/verify-macos.sh "$image" "$TARGET" "$VERSION"
+      - name: Test native Rust library on Mac
+        working-directory: src-tauri
+        run: cargo test --locked --lib --target "$TARGET"
+      - uses: actions/upload-artifact@v4
         with:
-          args: --target ${{ matrix.target }} --bundles dmg
-          tagName: ${{ needs.create-release.outputs.tag }}
-          releaseName: VoxTake ${{ needs.create-release.outputs.tag }}
-          releaseDraft: false
+          name: package-macos-${{ matrix.arch }}
+          retention-days: 10
+          compression-level: 0
+          if-no-files-found: error
+          path: src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+
+  release:
+    needs: [prepare, interface, windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          path: packages
+          merge-multiple: true
+      - name: Verify the full release set and generate SHA-256
+        working-directory: packages
+        run: |
+          set -euo pipefail
+          files=("VoxTake_${VERSION}_aarch64.dmg" "VoxTake_${VERSION}_x64.dmg" "VoxTake_${VERSION}_x64-setup.exe" "VoxTake-${VERSION}-portable-win64.zip")
+          [[ "$(find . -type f | wc -l)" -eq "${#files[@]}" ]]
+          for file in "${files[@]}"; do test -s "$file"; done
+          sha256sum "${files[@]}" | tee SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checksums
+          path: packages/SHA256SUMS.txt
+          if-no-files-found: error
+      - name: Publish only after every platform passes
+        if: github.event_name == 'push' || (inputs.publish && github.ref == 'refs/heads/main')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::Existing release $TAG will not be overwritten."
+            exit 1
+          fi
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "VoxTake $TAG" --notes-file docs/RELEASE.uk.md packages/*

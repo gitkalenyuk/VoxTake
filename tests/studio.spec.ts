@@ -1,0 +1,315 @@
+import { test, expect, type Page } from "@playwright/test";
+
+const errors = new Map<Page, string[]>();
+test.beforeEach(({ page }) => {
+  const log: string[] = [];
+  errors.set(page, log);
+  page.on("pageerror", e => log.push(e.message));
+});
+test.afterEach(({ page }) => {
+  expect(errors.get(page)).toEqual([]);
+  errors.delete(page);
+});
+
+test("rehearsal follows the script without starting the recorder", async ({ page }) => {
+  await page.setViewportSize({ width: 920, height: 620 });
+  await page.goto("/");
+  await page.click("#b-rehearse");
+  await expect(page.locator("#onair-label")).toHaveText("Репетиція");
+  await expect(page.locator("#b-rec-label")).toHaveText("Запис");
+  await expect(page.locator(".tp .runner")).toHaveCount(1);
+  await page.click("#rehearsal-rate");
+  await expect(page.locator("#rehearsal-rate")).toContainText("1,15");
+  if (process.env.VOXTAKE_SHOTS) await page.screenshot({path:"logs/rehearsal.png"});
+  await expect(page.locator("#st-n")).toHaveText("03", {timeout: 11000});
+  await expect(page.locator("#onair-label")).toHaveText("Готово", {timeout: 9000});
+  await expect(page.locator(".tp .runner")).toHaveCount(0);
+  await expect(page.locator("#rec-time")).toHaveText("00:00");
+});
+
+test("focus, rehearsal, help and recording have predictable escape behavior", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("#b-rehearse")).toBeVisible();
+  await page.keyboard.press("f");
+  await page.keyboard.press("r");
+  await expect(page.locator(".tp .runner")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("body")).toHaveClass(/focus-mode/);
+  await expect(page.locator(".tp .runner")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("body")).not.toHaveClass(/focus-mode/);
+  await page.keyboard.press("r");
+  await page.click("#b-rec");
+  await expect(page.locator("#b-rehearse")).toBeHidden();
+  await expect(page.locator("#onair-label")).toHaveText("Запис");
+  await page.click("#b-rec");
+  await page.click("#b-rehearse");
+  await page.click("#pill-help");
+  await expect(page.locator("#hk-modal")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#onair-label")).toHaveText("Готово");
+  await page.keyboard.press("r");
+  await page.click("[data-view=projects]");
+  await expect(page.locator("body")).not.toHaveClass(/rehearsing/);
+});
+
+test("non-destructive trim supports pointer, keyboard, reset and cancellation", async ({ page }) => {
+  await page.setViewportSize({ width: 820, height: 520 });
+  await page.goto("/takes.html");
+  await page.click("[data-trim]");
+  const start = page.locator("#trim-start");
+  await expect(start).toHaveValue("0.11");
+  await page.locator("[data-edge=start]").press("Shift+ArrowRight");
+  await expect(start).toHaveValue("0.21");
+  const wave = await page.locator("#trim-wave").boundingBox();
+  const handle = await page.locator("[data-edge=end]").boundingBox();
+  if (!wave || !handle) throw new Error("Missing trim handles");
+  await page.mouse.move(handle.x + 8, handle.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(wave.x + wave.width * .75, wave.y + 25, {steps: 5});
+  await page.mouse.up();
+  const end = page.locator("#trim-end");
+  expect(Number(await end.inputValue())).toBeCloseTo(3.32, 1);
+  await start.fill("0.67");
+  await start.press("Tab");
+  await expect(page.locator("#trim-save")).toBeInViewport();
+  if (process.env.VOXTAKE_SHOTS) await page.screenshot({path:"logs/trim.png", animations:"disabled"});
+  await page.click("#trim-save");
+  await expect(page.locator("[data-trim]")).toHaveClass(/trimmed/);
+  await page.click("[data-trim]");
+  await expect(start).toHaveValue("0.67");
+  await start.fill("1000");
+  await start.press("Tab");
+  expect(Number(await end.inputValue()) - Number(await start.inputValue())).toBeCloseTo(.05, 2);
+  await page.keyboard.press("Escape");
+  await page.click("[data-trim]");
+  await expect(start).toHaveValue("0.67");
+  await page.click("#trim-reset");
+  await expect(start).toHaveValue("0.11");
+  await page.click("#trim-save");
+  await expect(page.locator("[data-trim]")).not.toHaveClass(/trimmed/);
+});
+
+test("take editor moves, restores and permanently deletes only with consent", async ({page}) => {
+  await page.goto("/takes.html");
+  await expect(page.locator(".tk-wave")).toBeVisible();
+  await page.click("[data-change=discard]");
+  await page.click("[data-f=trash]");
+  await expect(page.locator("#tk-export")).toBeDisabled();
+  await expect(page.locator("[data-delete]")).toBeVisible();
+  await page.click("[data-change=restore]");
+  await expect(page.locator(".tk-phrase")).toHaveCount(0);
+  await page.click("[data-f=all]");
+  await expect(page.locator(".tk-chosen")).toBeVisible();
+  await page.click("#tk-export");
+  await expect(page.locator("#export-dialog .export-warning")).toBeVisible();
+  await page.click("#export-render");
+  await expect(page.locator(".export-success")).toContainText("Запис готовий");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#tk-final")).toBeEnabled();
+  await page.click("[data-change=discard]");
+  await expect(page.locator("#tk-final")).toBeDisabled();
+  page.once("dialog", d => d.dismiss());
+  await page.click("[data-delete]");
+  await expect(page.locator(".tk-take")).toHaveCount(1);
+  page.once("dialog", d => d.accept());
+  await page.click("[data-delete]");
+  await expect(page.locator(".tk-take")).toHaveCount(0);
+});
+
+test("recovery uses absolute times in overlapping windows without inventing a score", async ({ page }) => {
+  await page.setViewportSize({width: 1000, height: 700});
+  await page.goto("/takes.html");
+  await page.click("[data-f=todo]");
+  await page.click("#tk-recover");
+  await expect(page.locator("#raw-phrase")).toHaveValue("1");
+  await expect(page.locator("#raw-window option")).toHaveCount(2);
+  await page.selectOption("#raw-window", "45");
+  if (process.env.VOXTAKE_SHOTS) await page.screenshot({path:"logs/recovery.png"});
+  await page.click("#raw-next");
+  await expect(page.locator("#trim-start")).toHaveValue("45.00");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#raw-window")).toHaveValue("45");
+  await page.click("#raw-next");
+  await page.fill("#trim-start","53.25");
+  await page.fill("#trim-end","57.75");
+  await expect(page.locator("#trim-length")).toContainText("4,50");
+  if (process.env.VOXTAKE_SHOTS) await page.screenshot({path:"logs/recovery-clip.png"});
+  await page.click("#trim-save");
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  await expect(page.locator("#tk-sub")).toContainText("Готово 2 з 3");
+  await expect(page.locator("#tk-sub")).toContainText("Середня оцінка 89");
+  const clip = page.locator("[data-phrase='1'] .tk-take");
+  await expect(clip).toContainText("Без автоматичної оцінки");
+  await expect(clip).toContainText("53.25–57.75");
+  await expect(clip).toContainText("У фіналі");
+  await clip.locator("[data-trim]").click();
+  await expect(page.locator("#trim-end")).toHaveValue("4.50");
+});
+
+test("settings handle a missing speech API and aborted shortcut capture", async ({ page }) => {
+  await page.addInitScript(() => { Object.defineProperty(window, "speechSynthesis", { value: undefined }); });
+  await page.goto("/");
+  await expect(page.locator("#b-sample-tts")).toBeHidden();
+  await page.click("[data-view=settings]");
+  const key = page.locator(".hk-input").first();
+  const old = await key.innerText();
+  await key.click();
+  await page.keyboard.press("Escape");
+  await expect(key).not.toHaveClass(/rec/);
+  expect(await key.innerText()).toBe(old);
+  await key.click();
+  await page.keyboard.press("Control+Shift+F8");
+  await expect(key).toContainText("F8");
+  await page.click("[data-view=stage]");
+  await page.click("#pill-help");
+  await expect(page.locator("#hk-global")).toContainText("F8");
+});
+
+test("a one-off loudness override leaves the studio setting in place", async ({ page }) => {
+  await page.goto("/");
+  await page.click("[data-view=settings]");
+  await page.selectOption("#x-lufs", "-19");
+  await page.click("[data-view=stage]");
+  await page.click("#b-export");
+  await expect(page.locator("#export-lufs")).toHaveValue("-19");
+  await page.selectOption("#export-lufs", "-20");
+  await page.keyboard.press("Escape");
+  await page.click("#b-export");
+  await expect(page.locator("#export-lufs")).toHaveValue("-19");
+  await page.keyboard.press("Escape");
+  await page.click("[data-view=settings]");
+  await expect(page.locator("#x-lufs")).toHaveValue("-19");
+});
+
+test("the simulated meter is opt-in and a room check releases it", async ({ page }) => {
+  await page.goto("/");
+  const mic = page.locator("#pill-mic");
+  await expect(page.locator("#stage-grid")).toBeVisible();
+  await expect(mic).not.toHaveClass(/\bon\b/);
+  await page.click("[data-view=settings]");
+  await expect(page.locator("#s-preview-mic")).not.toBeChecked();
+  await expect(mic).not.toHaveClass(/\bon\b/);
+  await page.click("#s-room-check");
+  await expect(mic).toHaveClass(/\bon\b/);
+  await expect(page.locator("#s-room-res")).toBeVisible();
+  await expect(mic).not.toHaveClass(/\bon\b/);
+  await expect(page.locator("#mic-db-live")).toHaveText("— дБ");
+  await page.locator("#s-preview-mic").check();
+  await expect(mic).toHaveClass(/\bon\b/);
+  await page.fill("#s-trash", "0");
+  await page.click("[data-view=stage]");
+  await expect(mic).toHaveClass(/\bon\b/);
+  await page.click("[data-view=settings]");
+  await expect(page.locator("#s-trash")).toHaveValue("0");
+  await page.locator("#s-preview-mic").uncheck();
+  await expect(mic).not.toHaveClass(/\bon\b/);
+  await page.click("[data-view=stage]");
+  await page.click("#b-rec");
+  await expect(mic).toHaveClass(/\bon\b/);
+  await page.click("#b-rec");
+  await expect(mic).not.toHaveClass(/\bon\b/);
+});
+
+test("leaving during the room check releases only the temporary meter", async ({ page }) => {
+  await page.goto("/");
+  await page.click("[data-view=settings]");
+  await page.click("#s-room-check");
+  await page.click("[data-view=stage]");
+  await expect(page.locator("#pill-mic")).not.toHaveClass(/\bon\b/);
+  await page.click("[data-view=settings]");
+  await expect(page.locator("#s-room-check")).toBeEnabled();
+  await page.click("#s-room-check");
+  await page.evaluate(() => {
+    document.querySelector<HTMLInputElement>("#s-preview-mic")!.click();
+    document.querySelector<HTMLElement>(".rail-btn[data-view=stage]")!.click();
+  });
+  await expect(page.locator("#pill-mic")).toHaveClass(/\bon\b/);
+  await page.click("[data-view=settings]");
+  await expect(page.locator("#s-preview-mic")).toBeChecked();
+  await page.locator("#s-preview-mic").uncheck();
+  await expect(page.locator("#pill-mic")).not.toHaveClass(/\bon\b/);
+});
+
+test("model transfers can be cancelled and retried and the active model is protected", async ({ page }) => {
+  await page.setViewportSize({ width: 920, height: 620 });
+  await page.goto("/");
+  await page.click(".rail-btn[data-view=models]");
+  await expect(page.locator("#models-local .row")).toHaveCount(10);
+  await page.click("[data-inst=tiny]");
+  await expect(page.locator("[data-prog=tiny]")).toContainText("МБ");
+  await page.click("[data-seg=cloud]");
+  await page.click("[data-seg=local]");
+  await page.click("[data-stop-install=tiny]");
+  await expect(page.locator("[data-inst=tiny]")).toBeEnabled();
+  await expect(page.locator("[data-use=tiny]")).toHaveCount(0);
+  await page.click("[data-inst=tiny]");
+  await page.click("[data-use=tiny]");
+  await expect(page.locator("#pill-engine-text")).toContainText("tiny");
+  await expect(page.locator("[data-del=tiny]")).toBeDisabled();
+  await page.click("[data-use=small]");
+  await expect(page.locator("[data-del=tiny]")).toBeEnabled();
+  page.once("dialog", dialog => dialog.accept());
+  await page.click("[data-del=tiny]");
+  await expect(page.locator("[data-inst=tiny]")).toBeVisible();
+});
+
+test("cloud choices use the current models and browser preview never accepts a key", async ({ page }) => {
+  await page.setViewportSize({ width: 920, height: 620 });
+  await page.goto("/");
+  await page.click(".rail-btn[data-view=models]");
+  await page.click("[data-seg=cloud]");
+  await expect(page.locator("#models-cloud .provider")).toHaveCount(7);
+  await expect(page.locator("#models-cloud input[data-k]:enabled")).toHaveCount(0);
+  await expect(page.locator("#models-cloud [data-save]:enabled")).toHaveCount(0);
+  await expect(page.locator("[data-p=assemblyai] select")).toHaveValue("universal-2");
+  await expect(page.locator("[data-p=elevenlabs] select")).toHaveValue("scribe_v2");
+  await expect(page.locator("#eng-select")).toHaveValue("local");
+  await page.locator("[data-p=azure]").scrollIntoViewIfNeeded();
+  if (process.env.VOXTAKE_SHOTS) await page.screenshot({path:"logs/cloud.png",animations:"disabled"});
+  await page.click(".rail-btn[data-view=settings]");
+  await expect(page.locator("#models-cloud .provider")).toHaveCount(0);
+  await page.selectOption("#t-engine", "openai");
+  await expect(page.locator("#t-cloud-note")).toBeVisible();
+  await page.selectOption("#t-engine", "system");
+  await expect(page.locator("#t-cloud-note")).toBeHidden();
+});
+
+test("home resumes a draft after closing the text view and after reload", async ({ page }) => {
+  await page.setViewportSize({ width: 920, height: 620 });
+  await page.goto("/?home");
+  const action = page.locator(".welcome [data-go=script]");
+  await expect(action).toContainText("Створити проєкт");
+  await page.click("#home-mic");
+  await expect(page.locator("#home-mic")).toContainText("Вимкнути");
+  await action.click();
+  await expect(page.locator("#pill-mic")).not.toHaveClass(/\bon\b/);
+  await page.fill("#f-text", "Моя нова чернетка.");
+  await page.click("[data-view=stage]");
+  await expect(action).toContainText("Продовжити чернетку");
+  await page.reload();
+  await expect(action).toContainText("Продовжити чернетку");
+  await action.click();
+  await expect(page.locator("#f-text")).toHaveValue("Моя нова чернетка.");
+  await page.click("#b-create");
+  await expect(page.locator("#stage-grid")).toBeVisible();
+  await page.goto("/?home");
+  await expect(action).toContainText("Створити проєкт");
+});
+
+test("changing the floating prompter keeps the other settings intact", async ({ page }) => {
+  await page.goto("/prompter.html");
+  await expect(page.locator(".tp-cur")).toBeVisible();
+  await page.click("#pr-mirror");
+  await expect(page.locator("#pr")).toHaveClass(/is-mirror/);
+  await page.click("#pr-font-up");
+  await page.click("#pr-font-up");
+  await expect(page.locator("#pr")).toHaveCSS("--pr-font","1.2");
+  await page.click("#pr-rec");
+  await expect(page.locator("#pr-air-label")).toContainText("В ефірі");
+  await page.click("#pr-next");
+  await expect(page.locator("#pr-count")).toHaveText("3 / 3");
+  await expect(page.locator("#pr-next")).toBeDisabled();
+  await page.click("#pr-rec");
+  await expect(page.locator("#pr")).toHaveClass(/is-mirror/);
+});

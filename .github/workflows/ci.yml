@@ -16,5 +16,23 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx tsc --noEmit
       - run: npm run build
+      - run: npx playwright install --with-deps chromium --only-shell
+      - run: npm test
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Configure libclang
+        shell: pwsh
+        run: |
+          pip install libclang
+          $dir = python -c "import clang, os; print(os.path.join(os.path.dirname(clang.__file__), 'native'))"
+          "LIBCLANG_PATH=$dir" >> $env:GITHUB_ENV
+      - run: cargo test --locked --lib
+        working-directory: src-tauri
+      - run: cargo clippy --locked --lib --tests -- -D warnings
+        working-directory: src-tauri

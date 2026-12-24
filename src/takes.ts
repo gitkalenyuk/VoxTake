@@ -1,248 +1,354 @@
-// The take editor: every phrase with all its takes. Listen, compare, choose what goes into the final.
+// Listen, compare, restore or choose the recordings that go into the final.
 import "./app.css";
-import { ask } from "@tauri-apps/plugin-dialog";
+import { ask } from "./dialogs";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, on, type Project, type SessionState, type TakeMeta, type TakePeaks } from "./api";
+import { api, eligible, isTauri, on, type Project, type SessionState, type Settings, type TakeMeta } from "./api";
 import { $, esc, fmtTime, guard, hydrateIcons, icon, initChrome, toast } from "./ui";
-import { drawWave } from "./visual";
+import { S, acceptsChanges, bestTake, syncStyle } from "./store";
+import { openExport } from "./views/export";
+import { Waveforms } from "./waveforms";
+import { cancelTrim, openTrim } from "./trim";
+import { cancelRecovery, openRecovery } from "./recovery";
 import * as player from "./player";
 
 hydrateIcons();
 initChrome();
-
-let project: Project | null = null;
-let projectDir: string | null = null;
-let lastCovered = -1;
+const list = $("tk-list");
+const waves = new Waveforms(list);
+const speeds = [1, 1.25, 1.5, 0.85];
+let visible = !isTauri;
+let generation = 0;
 let filter = "all";
-let searchQuery = "";
-const SPEEDS = [1, 1.25, 1.5, 0.85];
 let speedIdx = 0;
 let playing = "";
 let playingWhole = false;
-let raf = 0;
-const peaks = new Map<string, TakePeaks>();
-const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+let frame = 0;
+let updateTimer = 0;
+let changing = false;
+let currentDir: string | null = null;
 
-const best = (p: Project, phrase: number) => {
-  const ts = p.takes.filter((t) => t.phrase === phrase && t.good);
-  return ts.find((t) => t.forced) ?? [...ts].sort((a, b) => b.verdict.score - a.verdict.score)[0] ?? null;
-};
+function drawControls() {
+  const p = S.project;
+  const writable = !!p && acceptsChanges() && !changing;
+  const canPlay = S.state?.mode !== "recording" && !S.state?.exporting;
+  const bad = p?.takes.filter(t => !t.good).length ?? 0;
+  $<HTMLButtonElement>("tk-export").disabled = !writable || !p?.takes.some(eligible);
+  $<HTMLButtonElement>("tk-recover").disabled = !writable;
+  $<HTMLButtonElement>("tk-final").disabled = !canPlay || !p?.final_file;
+  const trash = $<HTMLButtonElement>("tk-trash");
+  trash.hidden = filter !== "trash";
+  trash.disabled = !writable || !bad;
+  trash.querySelector("span:last-child")!.textContent = bad ? `Очистити (${bad})` : "Кошик порожній";
+  document.querySelector<HTMLElement>('[data-f="trash"]')!.textContent = bad ? `Кошик · ${bad}` : "Кошик";
+  for (const b of list.querySelectorAll<HTMLButtonElement>("[data-change], [data-delete], [data-trim]")) b.disabled = !writable;
+  for (const b of list.querySelectorAll<HTMLButtonElement>("[data-play]")) b.disabled = !canPlay;
+}
 
 function draw() {
-  const p = project;
-  ($("tk-export") as HTMLButtonElement).disabled = !p;
-  ($("tk-final") as HTMLButtonElement).disabled = !p?.final_file;
-  const badCount = p ? p.takes.filter((t) => !t.good).length : 0;
-  const trashBtn = $("tk-trash") as HTMLButtonElement;
-  trashBtn.disabled = !p || badCount === 0;
-  trashBtn.querySelector("span:last-child")!.textContent = badCount ? `Очистити кошик (${badCount})` : "Кошик порожній";
+  waves.reset();
+  const p = S.project;
   if (!p) {
     $("tk-title").textContent = "Немає проєкту";
     $("tk-sub").textContent = "Відкрий проєкт у головному вікні.";
-    $("tk-list").innerHTML = "";
+    list.innerHTML = "";
+    drawControls();
     return;
   }
-  const bestList = p.phrases.map((x) => best(p, x.idx)).filter((x): x is TakeMeta => !!x);
-  const covered = bestList.length;
-  const avgScore = covered ? Math.round(bestList.reduce((s, t) => s + t.verdict.score, 0) / covered) : null;
-  const estTotal = p.phrases.reduce((s, x) => s + x.est_sec, 0);
+  const byPhrase = new Map<number, TakeMeta[]>();
+  for (const t of p.takes) {
+    if (!byPhrase.has(t.phrase)) byPhrase.set(t.phrase, []);
+    byPhrase.get(t.phrase)!.push(t);
+  }
+  const q = $<HTMLInputElement>("tk-search").value.trim().toLowerCase();
+  let total = 0, covered = 0, sum = 0, scored = 0;
+  const sections: string[] = [];
+  for (const ph of p.phrases) {
+    const takes = byPhrase.get(ph.idx) ?? [];
+    const best = bestTake({ takes }, ph.idx);
+    if (best) {
+      covered++;
+      if (!best.recovered) { scored++; sum += best.verdict.score; }
+    }
+    total += ph.est_sec;
+    if (filter === "todo" && best || filter === "multi" && takes.length < 2) continue;
+    if (q && !ph.text.toLowerCase().includes(q) && !takes.some(t => t.heard?.toLowerCase().includes(q))) continue;
+    const rows = filter === "trash" ? takes.filter(t => !t.good) : takes;
+    if (filter === "trash" && !rows.length) continue;
+    rows.sort((a, b) => Number(b.id === best?.id) - Number(a.id === best?.id)
+      || Number(b.good) - Number(a.good) || b.verdict.score - a.verdict.score);
+    sections.push(`<section class="tk-phrase ${best ? "" : "missing"}" data-phrase="${ph.idx}" tabindex="-1">
+      <div class="tk-ph-h">
+        <span class="n">${String(ph.idx + 1).padStart(2, "0")}</span>
+        <span class="txt">${esc(ph.text)}</span>
+        <div class="tk-ph-acts">
+          ${best ? "" : '<span class="tag accent">до запису</span>'}
+          <button class="btn btn-sm btn-ghost" data-goto="${ph.idx}" title="Перейти до фрази у студії">${icon("mic")}У студію</button>
+        </div>
+      </div>
+      ${rows.length ? rows.map(t => row(t, best?.id === t.id)).join("") : '<div class="tk-none">Для цієї фрази ще немає дублів.</div>'}
+    </section>`);
+  }
   $("tk-title").textContent = p.name;
-  $("tk-sub").textContent = `${covered} з ${p.phrases.length} фраз готові · дублів: ${p.takes.length}${avgScore != null ? ` · середня оцінка ${avgScore}` : ""} · ≈ ${fmtTime(estTotal)}`;
-  const q = searchQuery.trim().toLowerCase();
-  const list = p.phrases.filter((ph) => {
-    const ts = p.takes.filter((t) => t.phrase === ph.idx);
-    if (filter === "todo" && best(p, ph.idx)) return false;
-    if (filter === "multi" && ts.length <= 1) return false;
-    if (q && !ph.text.toLowerCase().includes(q)) return false;
-    return true;
-  });
-  $("tk-list").innerHTML = list.length
-    ? list
-        .map((ph) => {
-          const b = best(p, ph.idx);
-          const ts = p.takes.filter((t) => t.phrase === ph.idx).sort((x, y) => Number(y.good) - Number(x.good) || y.verdict.score - x.verdict.score);
-          return `<section class="tk-phrase ${b ? "" : "missing"}">
-            <div class="tk-ph-h">
-              <span class="n">${String(ph.idx + 1).padStart(2, "0")}</span>
-              <span class="txt">${esc(ph.text)}</span>
-              <div class="tk-ph-acts">
-                ${b ? "" : '<span class="tag accent">немає дубля</span>'}
-                <button class="btn btn-sm btn-ghost" data-goto="${ph.idx}" title="Перейти до цієї фрази на сцені">${icon("mic")}На сцену</button>
-              </div>
-            </div>
-            ${ts.length ? ts.map((t) => row(t, b?.id === t.id)).join("") : `<div class="tk-none">Цю фразу ще не читано.</div>`}
-          </section>`;
-        })
-        .join("")
-    : `<p class="empty">Тут порожньо: таких фраз немає.</p>`;
-
-  document.querySelectorAll<HTMLElement>("[data-goto]").forEach((b) =>
-    b.addEventListener("click", () => guard(api.focusStagePhrase(Number(b.dataset.goto)))),
-  );
-
-  document.querySelectorAll<HTMLElement>(".tk-take").forEach((el) => {
-    const id = el.dataset.id!;
-    const canvas = el.querySelector("canvas") as HTMLCanvasElement;
-    const paint = (progress = -1) => {
-      const liveCanvas = document.querySelector<HTMLCanvasElement>(`.tk-take[data-id="${id}"] canvas`) ?? canvas;
-      const pk = peaks.get(id);
-      if (pk) drawWave(liveCanvas, pk.peaks, pk.seconds, [pk.start, pk.end], pk.cuts, progress);
-    };
-    if (peaks.has(id)) paint();
-    else api.takePeaks(id, 220).then((pk) => { peaks.set(id, pk); paint(); }).catch(() => {});
-    const play = async (whole: boolean, startSec = 0) => {
-      if (playing === id && startSec === 0 && whole === playingWhole) return player.stop();
-      const bytes = await guard(api.takeAudio(id, whole));
-      if (!bytes) return;
-      playing = id;
-      playingWhole = whole;
-      const a = player.playBytes(bytes, "audio/wav", () => {
-        playing = "";
-        playingWhole = false;
-        cancelAnimationFrame(raf);
-        paint();
-        setIcons();
-      }, { rate: SPEEDS[speedIdx], startSec });
-      const tick = () => {
-        if (playing !== id) return;
-        const pk = peaks.get(id);
-        // the trimmed take plays from where the kept part begins
-        paint(whole || !pk ? a.currentTime : pk.start + a.currentTime);
-        raf = requestAnimationFrame(tick);
-      };
-      tick();
-      setIcons();
-    };
-    el.querySelector("[data-play]")!.addEventListener("click", () => play(false));
-    canvas.addEventListener("click", (ev) => {
-      const pk = peaks.get(id);
-      const rect = canvas.getBoundingClientRect();
-      const ratio = rect.width > 0 ? Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width)) : 0;
-      const sec = pk ? ratio * pk.seconds : 0;
-      if (playing === id && playingWhole) {
-        player.seek(sec);
-      } else {
-        play(true, sec);
-      }
-    });
-    el.querySelector("[data-pick]")!.addEventListener("click", async (e) => {
-      const good = (e.currentTarget as HTMLElement).dataset.pick === "1";
-      const pr = await guard(api.setTakeGood(id, good));
-      if (pr) { project = pr; draw(); }
-    });
-    el.querySelector("[data-del]")!.addEventListener("click", async () => {
-      if (!(await ask("Видалити цей дубль з диска назавжди?", { title: "VoxTake", kind: "warning", okLabel: "Видалити", cancelLabel: "Скасувати" }))) return;
-      const pr = await guard(api.deleteTake(id));
-      if (pr) { project = pr; peaks.delete(id); draw(); }
-    });
-  });
+  $("tk-sub").textContent = `Готово ${covered} з ${p.phrases.length} фраз · Дублів ${p.takes.length}${scored ? ` · Середня оцінка ${Math.round(sum / scored)}` : ""} · ≈ ${fmtTime(total)}`;
+  const retention = S.settings.trash_days ? `Строк зберігання у кошику — ${S.settings.trash_days} дн.` : "Автоочищення вимкнено.";
+  const notice = filter === "trash" ? `<p class="tk-notice">${icon("info")}Дублі можна відновити. ${retention}</p>` : "";
+  list.innerHTML = notice + (sections.join("") || `<p class="empty">${q ? "Збігів не знайдено" : filter === "trash" ? "Кошик порожній" : filter === "todo" ? "Усі фрази готові" : "Поки немає фраз із кількома дублями"}</p>`);
+  waves.watch(list, p.dir);
+  drawControls();
 }
 
-function setIcons() {
-  document.querySelectorAll<HTMLElement>("[data-play]").forEach((b) => (b.innerHTML = icon(b.closest<HTMLElement>(".tk-take")!.dataset.id === playing ? "square" : "play")));
-  $("tk-final").querySelector(".ic-wrap, .ic")!.outerHTML = icon(playing === "final" ? "square" : "play");
-}
-
-function row(t: TakeMeta, chosen: boolean): string {
+function row(t: TakeMeta, chosen: boolean) {
   const m = t.metrics;
   const pt = t.verdict.parts;
-  const why = t.good ? `чув: ${t.heard}` : t.verdict.reasons.join(" · ");
-  return `<div class="tk-take ${chosen ? "chosen" : ""} ${t.good ? "" : "trash"}" data-id="${t.id}">
-    <span class="sc" title="слова ${pt.words} · темп ${pt.tempo} · інтонація ${pt.intonation} · чистота ${pt.fluency}">${t.verdict.score}</span>
-    <canvas class="tk-wave" title="Клацни, щоб почути весь запис дубля"></canvas>
+  const why = t.previous_text ? "Раніше було «" + t.previous_text + "»" : t.recovered
+    ? `Відновлено з ${t.recovered.file} · ${t.recovered.start.toFixed(2)}–${t.recovered.end.toFixed(2)} с`
+    : t.good ? (t.heard || "Без розшифровки") : t.verdict.reasons.join(" · ") || "Переміщено в кошик";
+  const name = "Дубль " + (Number(t.id.split("-t")[1]) || t.id);
+  if (t.missing) return `<div class="tk-take trash">
+    <span class="sc">${icon("info")}</span><div class="tk-info" style="grid-column:2/-1">
+    <div class="l1">${esc(name)} · Файл відсутній</div>
+    <div class="l2">Поверни ${esc((t.good ? "takes/" : "trash/") + t.file)} у папку проєкту й відкрий його знову.</div></div></div>`;
+  const primary = !t.good ? "Відновити" : t.forced ? "Автовибір" : chosen ? "У фіналі" : "У фінал";
+  const title = !t.good ? "Повернути до списку вдалих дублів" : t.forced ? "Дозволити автоматичний вибір за оцінкою" : "Обрати цей дубль для фіналу";
+  return `<div class="tk-take ${chosen ? "chosen" : ""} ${t.good ? "" : "trash"}" data-id="${esc(t.id)}">
+    <span class="sc" title="${t.recovered ? "Відновлено без оцінки" : "Оцінка зі 100"}">${t.recovered ? icon("history") : t.verdict.score}</span>
+    <canvas class="tk-wave" data-wave="${esc(t.id)}" tabindex="0" role="button" aria-label="Слухати оригінал дубля" title="Клацни на хвилі, щоб почути запис без обрізання"></canvas>
     <div class="tk-info">
-      <div class="l1">${t.id}${chosen ? '<span class="tag good">у фінал</span>' : ""}${t.forced ? '<span class="tag">обрано вручну</span>' : ""}${t.good ? "" : '<span class="tag accent">кошик</span>'}
-        <span>${m.rate.toFixed(1)} скл/с</span><span>${m.range_st.toFixed(0)} пт</span><span>${(m.speech_end - m.speech_start).toFixed(1)} с</span>${m.repeats ? `<span>повторів: ${m.repeats}</span>` : ""}</div>
-      <div class="tk-parts"><span>слова ${pt.words}</span><span>темп ${pt.tempo}</span><span>інтон. ${pt.intonation}</span><span>чистота ${pt.fluency}</span></div>
+      <div class="l1">${esc(name)}${t.forced ? '<span class="tag good">вручну</span>' : ""}${!t.good ? '<span class="tag accent">кошик</span>' : ""}${t.previous_text ? '<span class="tag accent">текст змінено</span>' : ""}
+        ${t.recovered ? '<span class="tag accent">відновлено</span>' : `<span>${m.rate.toFixed(1)} скл/с</span><span>${m.range_st.toFixed(0)} пт</span>`}
+        <span>${(t.edit ? t.edit.end - t.edit.start : m.speech_end - m.speech_start).toFixed(1)} с</span>${m.repeats ? `<span>повторів ${m.repeats}</span>` : ""}</div>
+      <div class="tk-parts">${t.recovered ? "Без автоматичної оцінки" : `<span>слова ${pt.words}</span><span>темп ${pt.tempo}</span><span>інтон. ${pt.intonation}</span><span>чистота ${pt.fluency}</span>`}</div>
       <div class="l2" title="${esc(why)}">${esc(why)}</div>
     </div>
     <div class="tk-acts">
-      <button class="btn btn-icon" data-play title="Послухати так, як піде у фінал" aria-label="Послухати дубль">${icon(playing === t.id ? "square" : "play")}</button>
-      <button class="btn btn-sm ${chosen ? "is-on" : ""}" data-pick="${chosen ? 0 : 1}">${chosen ? "Прибрати" : "У фінал"}</button>
-      <button class="btn btn-ghost btn-icon btn-danger" data-del title="Видалити з диска" aria-label="Видалити дубль">${icon("trash-2")}</button>
+      <button class="btn btn-icon" data-play title="Дубль після обрізання" aria-label="Послухати дубль">${icon(playing === t.id ? "square" : "play")}</button>
+      <button class="btn btn-icon ${t.edit ? "trimmed" : "btn-ghost"}" data-trim title="${t.edit ? "Межі задано вручну" : "Змінити межі дубля"}" aria-label="Змінити межі дубля">${icon("scissors")}</button>
+      ${chosen && !t.forced ? '<span class="tk-chosen">У фіналі</span>' : `<button class="btn btn-sm" data-change="${t.good && !t.forced ? "choose" : "restore"}" title="${title}">${primary}</button>`}
+      ${t.good ? `<button class="btn btn-ghost btn-icon" data-change="discard" title="У кошик" aria-label="Перемістити дубль у кошик">${icon("trash-2")}</button>`
+        : `<button class="btn btn-ghost btn-icon btn-danger" data-delete title="Видалити назавжди" aria-label="Видалити дубль назавжди">${icon("eraser")}</button>`}
     </div>
   </div>`;
 }
 
-document.querySelectorAll<HTMLElement>("#tk-filter button").forEach((b) =>
-  b.addEventListener("click", () => {
-    filter = b.dataset.f!;
-    document.querySelectorAll("#tk-filter button").forEach((x) => x.classList.toggle("is-active", x === b));
-    draw();
-  }),
-);
-$("tk-search").addEventListener("input", (e) => {
-  searchQuery = (e.target as HTMLInputElement).value;
-  draw();
-});
-$("tk-speed").addEventListener("click", () => {
-  speedIdx = (speedIdx + 1) % SPEEDS.length;
-  const r = SPEEDS[speedIdx];
-  $("tk-speed").textContent = `${r}×`;
-  player.setRate(r);
-});
-
-$("tk-trash").addEventListener("click", async () => {
-  if (!project) return;
-  const bad = project.takes.filter((t) => !t.good).length;
-  if (!bad) return;
-  if (!(await ask(`Видалити всі погані дублі з кошика (${bad}) з диска назавжди?`, { title: "VoxTake", kind: "warning", okLabel: "Видалити", cancelLabel: "Скасувати" }))) return;
-  const res = await guard(api.emptyTrash());
-  if (!res) return;
-  const [pr, removed] = res;
-  project = pr;
-  peaks.clear();
-  draw();
-  toast(`Видалено з кошика: ${removed}`, "ok");
-});
-
-$("tk-final").addEventListener("click", async () => {
-  if (playing === "final") return player.stop();
-  const bytes = await guard(api.finalAudio());
-  if (!bytes) return;
-  playing = "final";
-  playingWhole = true;
-  player.playBytes(bytes, "audio/wav", () => { playing = ""; playingWhole = false; setIcons(); }, { rate: SPEEDS[speedIdx] });
-  setIcons();
-});
-
-$("tk-export").addEventListener("click", async () => {
-  const b = $("tk-export") as HTMLButtonElement;
-  const label = b.querySelector("span:last-child")!;
-  b.disabled = true;
-  label.textContent = "Збираю…";
-  const r = await guard(api.exportProject());
-  b.disabled = false;
-  label.textContent = "Зібрати final.wav";
-  if (!r) return;
-  const miss = r.missing.length ? ` · без дубля фраз: ${r.missing.length}` : "";
-  const extra = [r.lufs != null ? `${r.lufs.toFixed(1)} LUFS` : "", r.srt_path ? "+ final.srt" : ""].filter(Boolean).join(" · ");
-  toast(`final.wav готовий: ${fmtTime(r.seconds)}${extra ? ` (${extra})` : ""}${miss}`, "ok", 5500);
-  await load();
-});
-
-async function load() {
-  const next = await api.current();
-  if (next?.dir !== projectDir) {
-    peaks.clear();
-    projectDir = next?.dir ?? null;
+function setIcons() {
+  for (const b of list.querySelectorAll<HTMLElement>("[data-play]")) {
+    const active = b.closest<HTMLElement>(".tk-take")!.dataset.id === playing;
+    b.innerHTML = icon(active ? "square" : "play");
+    b.setAttribute("aria-label", active ? "Зупинити відтворення" : "Послухати дубль");
   }
-  project = next;
+  $("tk-final").querySelector(".ic-wrap, .ic")!.outerHTML = icon(playing === "final" ? "square" : "play");
+}
+
+async function play(id: string, whole = false, startSec?: number) {
+  if (!S.project || S.state?.mode === "recording" || S.state?.exporting) return;
+  if (playing === id && whole === playingWhole) {
+    if (startSec === undefined) player.stop();
+    else player.seek(startSec);
+    return;
+  }
+  const dir = S.project.dir;
+  const a = await player.playRequest(() => id === "final" ? api.finalAudio(dir) : api.takeAudio(dir, id, whole), "audio/wav", () => {
+    playing = "";
+    playingWhole = false;
+    cancelAnimationFrame(frame);
+    waves.paint(id);
+    setIcons();
+  }, { rate: speeds[speedIdx], startSec });
+  if (!a) return;
+  playing = id;
+  playingWhole = whole;
+  setIcons();
+  let last = -Infinity;
+  function paint(time: number) {
+    if (playing !== id || !a) return;
+    if (time - last >= 32) {
+      waves.paint(id, a.currentTime, whole);
+      last = time;
+    }
+    frame = requestAnimationFrame(paint);
+  }
+  if (id !== "final") frame = requestAnimationFrame(paint);
+}
+
+async function mutate(dir: string, change: () => Promise<Project>) {
+  if (changing || S.project?.dir !== dir || !acceptsChanges()) return;
+  changing = true;
+  drawControls();
+  player.stop();
+  try {
+    const updated = await change();
+    if (updated.dir === S.state?.project_dir) setProject(updated);
+  } catch (e) {
+    toast(String(e));
+    await load();
+  } finally {
+    changing = false;
+    drawControls();
+  }
+}
+
+list.addEventListener("keydown", e => {
+  const canvas = (e.target as HTMLElement).closest<HTMLCanvasElement>("canvas[data-wave]");
+  if (!canvas || ![" ", "Enter"].includes(e.key)) return;
+  e.preventDefault();
+  void play(canvas.dataset.wave!, true);
+});
+list.addEventListener("click", async e => {
+  const dir = S.project?.dir;
+  if (!dir) return;
+  const control = (e.target as HTMLElement).closest<HTMLElement>("button,canvas");
+  if (!control) return;
+  if (control.dataset.goto !== undefined) {
+    player.stop();
+    return void guard(api.focusStagePhrase(dir, Number(control.dataset.goto)));
+  }
+  const id = control.closest<HTMLElement>(".tk-take")?.dataset.id;
+  if (!id) return;
+  if (control.hasAttribute("data-play")) return void play(id);
+  if (control.hasAttribute("data-trim")) {
+    const take = S.project?.takes.find(t => t.id === id);
+    if (take && S.project) await openTrim(S.project, take, p => { waves.reset(true); setProject(p); });
+    return;
+  }
+  if (control instanceof HTMLCanvasElement) {
+    const rect = control.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    return void play(id, true, ratio * waves.duration(id));
+  }
+  const action = control.dataset.change;
+  if (action) return void mutate(dir, () => api.setTakeGood(dir, id, action !== "discard", action === "choose"));
+  if (control.hasAttribute("data-delete") && await ask("Назавжди видалити цей дубль з диска?", { title: "Кошик", kind: "warning", okLabel: "Видалити", cancelLabel: "Скасувати" })) {
+    await mutate(dir, () => api.deleteTake(dir, id));
+  }
+});
+
+function applyFilter(value: string) {
+  filter = value;
+  for (const b of document.querySelectorAll<HTMLElement>("#tk-filter button")) {
+    b.classList.toggle("is-active", b.dataset.f === filter);
+    b.setAttribute("aria-pressed", String(b.dataset.f === filter));
+  }
+  list.scrollTop = 0;
+}
+applyFilter("all");
+for (const b of document.querySelectorAll<HTMLElement>("#tk-filter button")) {
+  b.addEventListener("click", () => { applyFilter(b.dataset.f!); draw(); });
+}
+$("tk-search").addEventListener("input", () => { list.scrollTop = 0; draw(); });
+$("tk-speed").addEventListener("click", () => {
+  speedIdx = (speedIdx + 1) % speeds.length;
+  $("tk-speed").textContent = speeds[speedIdx] + "×";
+  player.setRate(speeds[speedIdx]);
+});
+$("tk-trash").addEventListener("click", async () => {
+  const p = S.project;
+  if (!p) return;
+  const bad = p.takes.filter(t => !t.good).length;
+  if (!bad || !await ask(`Назавжди видалити всі дублі з кошика проєкту «${p.name}» (${bad})?`, { title: "Очистити кошик", kind: "warning", okLabel: "Видалити всі", cancelLabel: "Скасувати" })) return;
+  await mutate(p.dir, async () => {
+    const [updated, removed] = await api.emptyTrash(p.dir);
+    waves.reset(true);
+    toast(`Видалено з кошика ${removed} дублів`, "ok");
+    return updated;
+  });
+});
+$("tk-final").addEventListener("click", () => play("final", true));
+$("tk-recover").addEventListener("click", () => {
+  if (!S.project || changing) return;
+  void openRecovery(S.project, (p, phrase) => {
+    $<HTMLInputElement>("tk-search").value = "";
+    applyFilter("all");
+    waves.reset(true);
+    setProject(p);
+    const active = list.querySelector<HTMLElement>(`[data-phrase="${phrase}"]`);
+    active?.scrollIntoView({ block:"nearest" });
+    active?.focus({ preventScroll:true });
+  });
+});
+$("tk-export").addEventListener("click", () => {
+  player.stop();
+  const dir = S.project?.dir;
+  if (dir) openExport(() => void load(), idx => api.focusStagePhrase(dir, idx));
+});
+document.addEventListener("keydown", e => {
+  if ($<HTMLDialogElement>("trim-dialog").open || $<HTMLDialogElement>("recover-dialog").open) return;
+  if (e.key === "Escape" && !$<HTMLDialogElement>("export-dialog").open) player.stop();
+  if (e.code === "KeyF" && (e.ctrlKey || e.metaKey) && !$<HTMLDialogElement>("export-dialog").open) {
+    e.preventDefault();
+    $<HTMLInputElement>("tk-search").select();
+  }
+});
+
+function setProject(project: Project | null) {
+  const dir = project?.dir ?? null;
+  if (dir !== currentDir) {
+    cancelTrim();
+    cancelRecovery();
+    player.stop();
+    waves.reset(true);
+    currentDir = dir;
+    $<HTMLInputElement>("tk-search").value = "";
+    applyFilter("all");
+    $<HTMLDialogElement>("export-dialog").close();
+  }
+  S.project = project;
+  syncStyle();
   draw();
 }
 
-on<TakeMeta>("take", () => load());
-on<Project>("project-updated", (p) => {
-  if (p.dir !== projectDir) peaks.clear();
-  project = p;
-  projectDir = p.dir;
-  draw();
-});
-on<SessionState>("state", (s) => {
-  if (s.project_dir !== projectDir || (project?.phrases.length ?? 0) !== s.phrases || s.covered !== lastCovered) {
-    lastCovered = s.covered;
-    load();
+async function load() {
+  if (!visible) return;
+  clearTimeout(updateTimer);
+  const request = ++generation;
+  try {
+    const [project, settings, state, styles] = await Promise.all([api.current(), api.settings(), api.state(), api.styles()]);
+    if (request !== generation || !visible) return;
+    S.settings = settings;
+    S.styles = styles;
+    S.state = state;
+    setProject(project);
+  } catch (e) {
+    if (generation === request) toast(String(e));
   }
+}
+function scheduleReload() {
+  if (!visible) return;
+  clearTimeout(updateTimer);
+  updateTimer = window.setTimeout(load, 65);
+}
+on<TakeMeta>("take", scheduleReload);
+on<Project>("project-updated", p => {
+  if (!visible || !S.settings || p.dir !== S.state?.project_dir) return;
+  ++generation;
+  clearTimeout(updateTimer);
+  setProject(p);
 });
-if (isTauri) getCurrentWindow().onFocusChanged(({ payload }) => { if (payload) load(); });
-load();
+on<Settings>("settings-changed", settings => { S.settings = settings; });
+on<SessionState>("state", state => {
+  if (!visible) return;
+  const previous = S.state;
+  S.state = state;
+  if (state.mode === "recording" || state.exporting || state.project_dir !== currentDir) {
+    cancelTrim();
+    cancelRecovery();
+    player.stop();
+  }
+  if (state.project_dir !== currentDir || S.project?.phrases.length !== state.phrases || state.covered !== previous?.covered) scheduleReload();
+  if (previous?.mode !== state.mode || previous?.pending !== state.pending || previous?.exporting !== state.exporting) drawControls();
+});
+if (isTauri) {
+  const win = getCurrentWindow();
+  win.onFocusChanged(({ payload }) => {
+    if (payload) { visible = true; void load(); }
+  });
+  on("window-hidden", () => {
+    cancelTrim();
+    cancelRecovery();
+    visible = false;
+    generation++;
+    player.stop();
+    waves.reset(true);
+    clearTimeout(updateTimer);
+  });
+  void win.isVisible().then(shown => { if (shown) { visible = true; void load(); } });
+} else void load();

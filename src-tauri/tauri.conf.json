@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "VoxTake",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "identifier": "app.voxtake.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -17,12 +17,12 @@
         "title": "VoxTake",
         "width": 1360,
         "height": 880,
-        "minWidth": 1100,
-        "minHeight": 720,
+        "minWidth": 920,
+        "minHeight": 620,
         "decorations": false,
         "shadow": true,
-        "theme": "Dark",
-        "backgroundColor": "#0a0a0a",
+        "theme": "Light",
+        "backgroundColor": "#f6f7fb",
         "center": true
       }
     ],
@@ -38,14 +38,16 @@
     ],
     "shortDescription": "Караоке-зачитка з перевіркою стилю",
     "icon": [
-      "icons/32x32.png",
-      "icons/128x128.png",
-      "icons/128x128@2x.png",
-      "icons/icon.icns",
-      "icons/icon.ico"
+      "icons/studio/32x32.png",
+      "icons/studio/128x128.png",
+      "icons/studio/128x128@2x.png",
+      "icons/studio/icon.icns",
+      "icons/studio/icon.ico"
     ],
     "resources": {
-      "binaries/*": "binaries/"
+      "binaries/*": "binaries/",
+      "../LICENSE": "LICENSE",
+      "../THIRD_PARTY.txt": "THIRD_PARTY.txt"
     }
   }
 }

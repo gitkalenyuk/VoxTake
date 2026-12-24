@@ -33,11 +33,6 @@ fn dtw_preset(model_path: &str) -> Option<DtwModelPreset> {
     })
 }
 
-/// For the live passes: no DTW, so every decode step and the end of every pass is cheaper.
-pub fn context_params_live() -> WhisperContextParameters<'static> {
-    WhisperContextParameters { use_gpu: false, ..Default::default() }
-}
-
 pub fn context_params(model_path: &str, use_gpu: bool) -> WhisperContextParameters<'static> {
     let mut p = WhisperContextParameters { use_gpu, flash_attn: false, ..Default::default() }; // DTW needs the attention weights
     if let Some(model_preset) = dtw_preset(model_path) {
@@ -46,10 +41,24 @@ pub fn context_params(model_path: &str, use_gpu: bool) -> WhisperContextParamete
     p
 }
 
+// Short, unfinished audio can make a fast decoder repeat an entire phrase
+// until it reaches its token limit. Keep the first pass only for live tracking.
+fn trim_loop(words: &mut Vec<&str>) {
+    for i in 0..words.len() {
+        let rest = &words[i..];
+        for n in 1..=(rest.len() / 3).min(16) {
+            if rest[..n] == rest[n..2*n] && rest[..n] == rest[2*n..3*n] {
+                words.truncate(i + n);
+                return;
+            }
+        }
+    }
+}
+
 /// `fast` is the live pass: words only, no word times, no retries, a bounded decode.
 /// The full pass gives word-level times and is the one the verdict uses.
 pub fn run(st: &mut WhisperState, audio: &[f32], language: Option<&str>, prompt: &str, fast: bool, n_threads: i32) -> Result<Vec<Word>, String> {
-    if audio.len() < 8_000 {
+    if audio.len() < 2_400 {
         return Ok(vec![]);
     }
     let secs = audio.len() as f32 / 16_000.0;
@@ -92,10 +101,7 @@ pub fn run(st: &mut WhisperState, audio: &[f32], language: Option<&str>, prompt:
     if fast {
         let text: String = st.as_iter().filter_map(|seg| seg.to_str_lossy().ok().map(|c| c.to_string())).collect::<Vec<_>>().join(" ");
         let mut words: Vec<&str> = text.split_whitespace().collect();
-        // a repetition loop ("word word word word"): keep what came before it
-        if let Some(i) = (0..words.len().saturating_sub(2)).find(|&i| words[i] == words[i + 1] && words[i] == words[i + 2]) {
-            words.truncate(i);
-        }
+        trim_loop(&mut words);
         let n = words.len().max(1) as f32;
         for (i, w) in words.iter().enumerate() {
             // no word times in the live pass: spread them evenly, only the order matters
@@ -146,4 +152,19 @@ pub fn run(st: &mut WhisperState, audio: &[f32], language: Option<&str>, prompt:
         out.push(Word { text, start, end });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_decode_discards_loops_but_keeps_an_ordinary_reread() {
+        let mut words = vec!["а", "потім", "дощ", "потім", "дощ", "потім", "дощ", "потім"];
+        trim_loop(&mut words);
+        assert_eq!(words, ["а", "потім", "дощ"]);
+        let mut words = vec!["ні", "ні", "потім"];
+        trim_loop(&mut words);
+        assert_eq!(words.len(), 3);
+    }
 }

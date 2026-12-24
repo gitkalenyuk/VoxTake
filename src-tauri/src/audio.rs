@@ -30,6 +30,23 @@ pub struct Capture {
     stop: Sender<()>,
     pub sample_rate: u32,
     pub device: String,
+    errors: Receiver<String>,
+    dropped: Arc<AtomicUsize>,
+}
+
+impl Capture {
+    /// A disconnected callback is a stream failure even if CPAL sent no error.
+    pub fn fault(&self) -> Option<String> {
+        match self.errors.try_recv() {
+            Ok(msg) => Some(msg),
+            Err(crossbeam_channel::TryRecvError::Disconnected) => Some("Потік мікрофона закрився".into()),
+            Err(crossbeam_channel::TryRecvError::Empty) => None,
+        }
+    }
+
+    pub fn dropped_samples(&self) -> usize {
+        self.dropped.swap(0, Ordering::Relaxed)
+    }
 }
 
 impl Drop for Capture {
@@ -41,6 +58,9 @@ impl Drop for Capture {
 /// Start capturing mono f32 chunks from the named (or default) input.
 pub fn start_capture(device_name: Option<String>, tx: Sender<Vec<f32>>, tap: Tap) -> Result<Capture> {
     let (stop_tx, stop_rx) = bounded::<()>(1);
+    let (error_tx, errors) = bounded::<String>(1);
+    let dropped = Arc::new(AtomicUsize::new(0));
+    let skipped = Arc::clone(&dropped);
     let (ready_tx, ready_rx) = bounded::<Result<(u32, String)>>(1);
     std::thread::Builder::new().name("capture".into()).spawn(move || {
         let setup = (|| -> Result<(cpal::Stream, u32, String)> {
@@ -48,21 +68,24 @@ pub fn start_capture(device_name: Option<String>, tx: Sender<Vec<f32>>, tap: Tap
             let device = match &device_name {
                 Some(n) => host
                     .input_devices()?
-                    .find(|d| d.name().map(|x| &x == n).unwrap_or(false))
-                    .or_else(|| host.default_input_device()),
+                    .find(|d| d.name().map(|x| &x == n).unwrap_or(false)),
                 None => host.default_input_device(),
             }
-            .ok_or_else(|| anyhow!("мікрофон не знайдено"))?;
+            .ok_or_else(|| match &device_name {
+                Some(name) => anyhow!("Мікрофон «{name}» не підключено. Вибери інший у налаштуваннях"),
+                None => anyhow!("Мікрофон не знайдено"),
+            })?;
             let name = device.name().unwrap_or_else(|_| "мікрофон".into());
             let cfg = device.default_input_config()?;
             let sr = cfg.sample_rate().0;
             let ch = cfg.channels() as usize;
+            anyhow::ensure!(ch > 0 && sr > 0, "Некоректний формат мікрофона");
             let sc: cpal::StreamConfig = cfg.clone().into();
             let stream = match cfg.sample_format() {
-                cpal::SampleFormat::F32 => build::<f32>(&device, &sc, ch, tx.clone(), tap.clone())?,
-                cpal::SampleFormat::I16 => build::<i16>(&device, &sc, ch, tx.clone(), tap.clone())?,
-                cpal::SampleFormat::U16 => build::<u16>(&device, &sc, ch, tx.clone(), tap.clone())?,
-                cpal::SampleFormat::I32 => build::<i32>(&device, &sc, ch, tx.clone(), tap.clone())?,
+                cpal::SampleFormat::F32 => build::<f32>(&device, &sc, ch, tx, tap, error_tx, skipped)?,
+                cpal::SampleFormat::I16 => build::<i16>(&device, &sc, ch, tx, tap, error_tx, skipped)?,
+                cpal::SampleFormat::U16 => build::<u16>(&device, &sc, ch, tx, tap, error_tx, skipped)?,
+                cpal::SampleFormat::I32 => build::<i32>(&device, &sc, ch, tx, tap, error_tx, skipped)?,
                 f => return Err(anyhow!("формат {f:?} не підтримується")),
             };
             stream.play()?;
@@ -79,11 +102,15 @@ pub fn start_capture(device_name: Option<String>, tx: Sender<Vec<f32>>, tap: Tap
             }
         }
     })?;
-    let (sample_rate, device) = ready_rx.recv().map_err(|_| anyhow!("потік запису зупинився"))??;
-    Ok(Capture { stop: stop_tx, sample_rate, device })
+    let (sample_rate, device) = ready_rx.recv_timeout(std::time::Duration::from_secs(8))
+        .map_err(|_| anyhow!("Мікрофон не відповідає. Перевір пристрій і системні дозволи"))??;
+    Ok(Capture { stop: stop_tx, sample_rate, device, errors, dropped })
 }
 
-fn build<T>(device: &cpal::Device, cfg: &cpal::StreamConfig, ch: usize, tx: Sender<Vec<f32>>, tap: Tap) -> Result<cpal::Stream>
+fn build<T>(
+    device: &cpal::Device, cfg: &cpal::StreamConfig, ch: usize, tx: Sender<Vec<f32>>, tap: Tap,
+    errors: Sender<String>, dropped: Arc<AtomicUsize>,
+) -> Result<cpal::Stream>
 where
     T: SizedSample,
     f32: FromSample<T>,
@@ -100,9 +127,11 @@ where
             {
                 m.push_voice(&mono);
             }
-            let _ = tx.try_send(mono);
+            if let Err(crossbeam_channel::TrySendError::Full(samples)) = tx.try_send(mono) {
+                dropped.fetch_add(samples.len(), Ordering::Relaxed);
+            }
         },
-        |e| eprintln!("audio input error: {e}"),
+        move |e| { let _ = errors.try_send(e.to_string()); },
         None,
     )?;
     Ok(stream)

@@ -1,19 +1,73 @@
 // New project: text, style, language, and the phrases the text is cut into.
-import { open } from "@tauri-apps/plugin-dialog";
-import { api, LANGS, type Phrase, type Style } from "../api";
+import { ask, open } from "../dialogs";
+import { api, LANGS, on, type Phrase, type Style } from "../api";
 import { $, esc, fmtTime, guard, guessLang, toast } from "../ui";
-import { S, refresh, styleOf, syncStyle } from "../store";
+import { S, acceptsChanges, activateProject, styleOf } from "../store";
 
-export function initScript(nav: (view: string) => void) {
+export function initScript(nav: (view: string) => void, initialDraft?: string | null) {
   let draft: Phrase[] = [];
   /** the text the phrase list was made from: a list for an older text is rebuilt on create */
   let draftText = "";
   let phrasesEdited = false;
+  let revision = 0;
+  let timer: number | undefined;
+  let persistTimer: number | undefined;
+  let restored = false;
+  let saveRevision = 0;
+  let writes = Promise.resolve();
+  const nameInput = $<HTMLInputElement>("f-name");
   const text = $("f-text") as HTMLTextAreaElement;
   const styleSel = $("f-style") as HTMLSelectElement;
   const langSel = $("f-lang") as HTMLSelectElement;
 
   langSel.innerHTML = LANGS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("");
+
+  function persistDraft() {
+    clearTimeout(persistTimer);
+    persistTimer = undefined;
+    const id = ++saveRevision;
+    const has = !!(text.value.trim() || nameInput.value.trim());
+    S.hasDraft = has;
+    $("clear-draft").hidden = !has;
+    const raw = has ? JSON.stringify({
+      name: nameInput.value, text: text.value, style: styleSel.value, language: langSel.value,
+      manual: langByHand, phrases: phrasesEdited ? draft.map(p => p.text) : null,
+    }) : null;
+    writes = writes.then(async () => {
+      if (id !== saveRevision) return;
+      try {
+        await api.saveDraft(raw);
+        if (id === saveRevision) $("draft-status").textContent = has ? "Збережено локально" : "";
+      } catch {
+        if (id === saveRevision) $("draft-status").textContent = "Не вдалося зберегти чернетку";
+      }
+    });
+  }
+
+  function flush() {
+    if (persistTimer !== undefined) persistDraft();
+  }
+
+  function scheduleSave() {
+    clearTimeout(persistTimer);
+    ++saveRevision;
+    $("draft-status").textContent = "";
+    $("clear-draft").hidden = !(text.value.trim() || nameInput.value.trim());
+    persistTimer = window.setTimeout(persistDraft, 280);
+  }
+
+  function clearDraft() {
+    clearTimeout(timer);
+    ++revision;
+    draft = [];
+    draftText = "";
+    text.value = nameInput.value = "";
+    langByHand = phrasesEdited = false;
+    langSel.value = S.settings.language;
+    drawDraft();
+    count();
+    persistDraft();
+  }
 
   function fillStyles() {
     const cur = styleSel.value || S.settings.style_id;
@@ -59,9 +113,33 @@ export function initScript(nav: (view: string) => void) {
         const clean = clip.replace(/\r?\n+/g, " ").replace(/\s+/g, " ");
         document.execCommand("insertText", false, clean);
       });
+      let markTimer: number | undefined;
       el.addEventListener("input", () => {
         phrasesEdited = true;
-        if (draft[i]) draft[i].text = plain(el.innerText);
+        if (!draft[i]) return;
+        ++revision;
+        draft[i].text = plain(el.innerText);
+        text.value = draftText = draft.map(p => p.text).join("\n");
+        count();
+        scheduleSave();
+        const value = draft[i].text;
+        const row = draft[i];
+        // Reopening the tab before the marking request finishes must keep the new words.
+        row.words = [{ text: value, norm: "", syl: 0, stress: false, pause_after: 0 }];
+        clearTimeout(markTimer);
+        markTimer = window.setTimeout(async () => {
+          if (draft[i] !== row || row.text !== value) return;
+          const [marked] = value ? await api.markPhrases([value], styleSel.value).catch(() => []) : [];
+          if (draft[i] !== row || row.text !== value) return;
+          if (!marked && value) return;
+          draft[i] = marked ? { ...marked, idx: i, text: value } : { ...row, est_sec: 0 };
+          const duration = $("phrase-list").children[i]?.querySelector(".ph-sec");
+          if (duration) {
+            duration.textContent = `${draft[i].est_sec.toFixed(1)} с`;
+            duration.classList.toggle("long", draft[i].est_sec > max * 1.05);
+          }
+          $("ph-count").textContent = `${draft.length} · ≈ ${fmtTime(draft.reduce((sum, ph) => sum + ph.est_sec, 0))}`;
+        }, 180);
       });
       el.addEventListener("keydown", (e) => {
         const sel = getSelection();
@@ -73,7 +151,10 @@ export function initScript(nav: (view: string) => void) {
           before.selectNodeContents(el);
           before.setEnd(r.startContainer, r.startOffset);
           const a = plain(before.toString());
-          const b = plain(el.innerText).slice(a.length).trim();
+          const after = document.createRange();
+          after.selectNodeContents(el);
+          after.setStart(r.endContainer, r.endOffset);
+          const b = plain(after.toString());
           if (a && b) resplit(el, [a, b], i + 1, true);
         } else if (e.key === "Backspace" && sel?.rangeCount && sel.isCollapsed) {
           const r = sel.getRangeAt(0);
@@ -85,8 +166,7 @@ export function initScript(nav: (view: string) => void) {
             e.preventDefault();
             const prevText = plain(prev.innerText);
             const joined = `${prevText} ${plain(el.innerText)}`.trim();
-            el.closest("li")!.remove();
-            resplit(prev, [joined], i - 1, false, prevText.length);
+            resplit(prev, [joined], i - 1, false, prevText.length, el);
           }
         }
       });
@@ -134,17 +214,23 @@ export function initScript(nav: (view: string) => void) {
   }
 
   /** Replace one phrase element by `parts`, then re-mark everything through the backend. */
-  async function resplit(el: HTMLElement, parts: string[], focusIdx?: number, cursorAtStart = false, cursorOffset?: number) {
-    const all = [...document.querySelectorAll<HTMLElement>("#phrase-list .ph-text")].flatMap((x) => (x === el ? parts : [plain(x.innerText)])).filter(Boolean);
+  async function resplit(el: HTMLElement, parts: string[], focusIdx?: number, cursorAtStart = false, cursorOffset?: number, skip?: HTMLElement) {
+    const all = [...document.querySelectorAll<HTMLElement>("#phrase-list .ph-text")].flatMap((x) => (x === skip ? [] : x === el ? parts : [plain(x.innerText)])).filter(Boolean);
     await remark(all, focusIdx, cursorAtStart, cursorOffset);
   }
 
   /** Stress and pause marks for hand-made phrases in a single batch IPC call. */
   async function remark(texts: string[], focusIdx?: number, cursorAtStart = false, cursorOffset?: number) {
-    const out = (await guard(api.markPhrases(texts, styleSel.value))) ?? [];
+    clearTimeout(timer);
+    const current = ++revision;
+    const out = await guard(api.markPhrases(texts, styleSel.value));
+    if (revision !== current || !out) return;
     draft = out;
+    text.value = draftText = texts.join("\n");
+    count();
     phrasesEdited = true;
     drawDraft();
+    persistDraft();
     if (focusIdx !== undefined) {
       const els = document.querySelectorAll<HTMLElement>("#phrase-list .ph-text");
       if (els.length) {
@@ -155,17 +241,23 @@ export function initScript(nav: (view: string) => void) {
   }
 
   async function split() {
+    clearTimeout(timer);
+    const current = ++revision;
     const t = text.value.trim();
     if (!t) return toast("Спершу встав текст");
-    draft = (await guard(api.split(t, styleSel.value))) ?? [];
+    const result = await guard(api.split(t, styleSel.value));
+    if (!result || current !== revision) return;
+    draft = result;
     draftText = t;
     phrasesEdited = false;
     drawDraft();
+    persistDraft();
   }
 
   // the language follows the text (not the style) until the user picks one by hand
   let langByHand = false;
-  langSel.addEventListener("change", () => { langByHand = true; });
+  langSel.addEventListener("change", () => { langByHand = true; scheduleSave(); });
+  nameInput.addEventListener("input", scheduleSave);
   const autoLang = () => {
     if (!langByHand) langSel.value = guessLang(text.value) ?? S.settings.language;
   };
@@ -175,8 +267,10 @@ export function initScript(nav: (view: string) => void) {
     if (typeof path !== "string") return;
     const content = await guard(api.readScriptFile(path));
     if (content == null) return;
+    if (text.value.trim() && !(await ask("Замінити текст поточної чернетки вмістом файлу?", { title: "Імпорт тексту", okLabel: "Замінити", cancelLabel: "Скасувати" }))) return;
     text.value = content;
-    const nameInput = $("f-name") as HTMLInputElement;
+    phrasesEdited = false;
+    scheduleSave();
     if (!nameInput.value.trim()) {
       const base = path.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") ?? "";
       if (base) nameInput.value = base;
@@ -185,9 +279,27 @@ export function initScript(nav: (view: string) => void) {
     autoLang();
     await split();
   });
-  $("b-split").addEventListener("click", split);
-  text.addEventListener("input", () => { count(); autoLang(); });
+  $("b-split").addEventListener("click", async () => {
+    if (phrasesEdited && !(await ask("Розбити текст заново? Межі, задані вручну, зміняться.", { title: "Поділ на фрази", okLabel: "Розбити", cancelLabel: "Скасувати" }))) return;
+    await split();
+  });
+  $("clear-draft").addEventListener("click", async () => {
+    if (await ask("Очистити текст та назву чернетки?", { title: "Чернетка", okLabel: "Очистити", cancelLabel: "Скасувати" })) clearDraft();
+  });
+  text.addEventListener("input", () => {
+    clearTimeout(timer);
+    revision++;
+    phrasesEdited = false;
+    count();
+    autoLang();
+    scheduleSave();
+    draft = [];
+    draftText = "";
+    drawDraft();
+    if (text.value.trim()) timer = window.setTimeout(split, 360);
+  });
   styleSel.addEventListener("change", () => {
+    scheduleSave();
     brief();
     count();
     if (draft.length) {
@@ -199,37 +311,67 @@ export function initScript(nav: (view: string) => void) {
   $("b-create").addEventListener("click", async () => {
     const t = text.value.trim();
     if (!t) return toast("Спершу встав текст");
-    if (S.state && S.state.mode !== "idle") return toast("Спершу зупини запис");
+    if (!acceptsChanges()) return toast("Зупини запис та дочекайся завершення обробки");
     // phrases edited by hand are kept; an untouched or stale list is rebuilt from the text
-    const edited = draft.length && draftText === t ? phraseTexts() : null;
+    const edited = phrasesEdited && draftText.trim() === t ? phraseTexts() : null;
+    if (edited && !edited.length) return toast("Потрібна хоча б одна фраза зі словами");
+    const source = edited ? edited.join("\n") : t;
     const name = ($("f-name") as HTMLInputElement).value.trim() || t.split(/\s+/).slice(0, 4).join(" ");
     const b = $("b-create") as HTMLButtonElement;
     b.disabled = true;
-    const p = await guard(api.createProject(name, t, styleSel.value, langSel.value, edited));
-    b.disabled = false;
-    if (!p) return;
-    S.project = p;
-    S.state = await api.state();
-    syncStyle();
-    refresh("project");
-    refresh("state");
-    ($("f-name") as HTMLInputElement).value = "";
-    text.value = "";
-    langByHand = false;
-    phrasesEdited = false;
-    draft = [];
-    drawDraft();
-    count();
-    nav("stage");
-    toast(`Проєкт «${p.name}» створено: ${p.phrases.length} фраз`, "ok");
+    flush();
+    const submitted = saveRevision;
+    try {
+      const p = await guard(api.createProject(name, source, styleSel.value, langSel.value, edited));
+      if (!p || !await guard(activateProject(p))) return;
+      // Input received while native project creation was in progress
+      // belongs to the next draft, even if the earlier save succeeded.
+      if (submitted === saveRevision) {
+        clearDraft();
+        nav("stage");
+      }
+      toast(`Проєкт «${p.name}» створено · фраз у сценарії ${p.phrases.length}`, "ok");
+    } finally { b.disabled = false; }
   });
 
   function show() {
     fillStyles();
+    if (!restored) {
+      restored = true;
+      try {
+        const saved = JSON.parse(initialDraft ?? "null");
+        initialDraft = null;
+        if (saved && typeof saved.text === "string") {
+          text.value = saved.text;
+          nameInput.value = saved.name ?? "";
+          if (styleOf(saved.style)) styleSel.value = saved.style;
+          langByHand = !!saved.manual;
+          if (langByHand && LANGS.some(([code]) => code === saved.language)) langSel.value = saved.language;
+          else langByHand = false;
+          brief();
+          $("draft-status").textContent = "Чернетку відновлено";
+          $("clear-draft").hidden = false;
+          if (Array.isArray(saved.phrases) && saved.phrases.length && saved.phrases.every((p: unknown) => typeof p === "string")) void remark(saved.phrases.filter(Boolean));
+          else if (text.value.trim()) void split();
+        }
+      } catch { toast("Не вдалося відкрити чернетку"); }
+    }
     autoLang();
     count();
     drawDraft();
   }
 
-  return { show, fillStyles };
+  window.addEventListener("voxtake:example", async () => {
+    if ((text.value.trim() || nameInput.value.trim()) && !(await ask("Замінити чернетку пробним текстом?", { title: "Текст для проби", okLabel: "Замінити", cancelLabel: "Скасувати" }))) return;
+    clearDraft();
+    nameInput.value = "Ранок у місті";
+    text.value = "Місто прокидається раніше за сонце. Перший трамвай повільно рушає вздовж набережної. У кав’ярні на розі вже пахне свіжою випічкою. Ще мить — і тихі вулиці наповняться голосами.";
+    autoLang();
+    count();
+    await split();
+  });
+  window.addEventListener("pagehide", flush);
+  on("window-hidden", flush);
+
+  return { show, fillStyles, leave: flush };
 }

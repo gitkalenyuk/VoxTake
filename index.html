@@ -4,25 +4,26 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>VoxTake</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,600&display=swap" rel="stylesheet" />
+    <link rel="icon" href="/src/assets/voxtake.svg" type="image/svg+xml" />
     <script type="module" src="/src/app.ts"></script>
   </head>
-  <body>
-    <!-- palette black-crimson (a studio at night, the red on-air light), type Geist + Geist Mono, radius soft -->
+  <body class="studio-app">
     <header class="titlebar" data-tauri-drag-region>
       <div class="tb-brand" data-tauri-drag-region>
         <span class="logo" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
         <span class="tb-name" data-tauri-drag-region>VoxTake</span>
       </div>
       <div class="tb-center" data-tauri-drag-region>
-        <span class="tb-project" id="tb-project" data-tauri-drag-region></span>
+        <button id="rail-toggle" class="icon-btn" title="Згорнути меню" aria-label="Згорнути меню" aria-expanded="true"><i data-ic="panel-left"></i></button>
+        <span class="tb-divider"></span>
+        <span id="view-title" data-tauri-drag-region>Студія</span>
+        <button class="tb-project" id="tb-project" title="Перейти до проєктів" hidden></button>
       </div>
       <div class="tb-status">
-        <button class="pill" id="pill-engine" title="Розпізнавання"><span class="led"></span><span id="pill-engine-text">Розпізнавання не налаштоване</span></button>
-        <button class="pill" id="pill-mic" title="Мікрофон"><i data-ic="mic"></i><span id="pill-mic-text">Мікрофон вимкнено</span></button>
-        <button class="pill pill-icon" id="pill-help" title="Гарячі клавіші (?)" aria-label="Довідка по клавішах"><i data-ic="keyboard"></i></button>
+        <button class="pill" id="pill-engine" title="Розпізнавання"><span class="led"></span><span id="pill-engine-text">Розпізнавання</span></button>
+        <button class="pill" id="pill-mic" title="Мікрофон"><i data-ic="mic"></i><span id="pill-mic-text">Мікрофон</span></button>
+        <button class="icon-btn" id="theme-toggle" title="Темна тема" aria-label="Темна тема"><i data-ic="moon"></i></button>
+        <button class="icon-btn" id="pill-help" title="Гарячі клавіші (?)" aria-label="Гарячі клавіші"><i data-ic="keyboard"></i></button>
       </div>
       <div class="tb-win">
         <button data-win="min" aria-label="Згорнути"><i data-ic="minus"></i></button>
@@ -33,49 +34,61 @@
 
     <div class="app">
       <nav class="rail" aria-label="Розділи">
-        <button class="rail-btn is-active" data-view="stage"><i data-ic="audio-lines"></i><span>Сцена</span></button>
-        <button class="rail-btn" data-view="script"><i data-ic="file-text"></i><span>Текст</span></button>
-        <button class="rail-btn" data-view="projects"><i data-ic="folder"></i><span>Проєкти</span></button>
-        <button class="rail-btn" data-view="styles"><i data-ic="sliders-horizontal"></i><span>Стилі</span></button>
-        <button class="rail-btn" data-view="models"><i data-ic="cpu"></i><span>Розпізнавання</span></button>
-        <button class="rail-btn" data-view="settings"><i data-ic="settings"></i><span>Налаштування</span></button>
+        <button class="rail-btn rail-create" data-view="script" title="Новий проєкт"><i data-ic="plus"></i><span>Новий проєкт</span></button>
+        <span class="rail-section">Робочий простір</span>
+        <button class="rail-btn is-active" data-view="stage" title="Студія" aria-current="page"><i data-ic="audio-lines"></i><span>Студія</span></button>
+        <button class="rail-btn" data-view="projects" title="Проєкти"><i data-ic="folder"></i><span>Проєкти</span></button>
+        <button class="rail-btn" data-view="styles" title="Стилі зачитки"><i data-ic="sliders-vertical"></i><span>Стилі зачитки</span></button>
+        <button class="rail-btn" data-view="models" title="Розпізнавання"><i data-ic="cpu"></i><span>Розпізнавання</span></button>
         <div class="rail-foot">
-          <div class="rail-rec" id="rail-rec" hidden><span class="rec-led"></span><span id="rail-rec-time">00:00</span></div>
+          <button class="rail-rec" id="rail-rec" hidden title="До запису"><span class="rec-led"></span><span id="rail-rec-time">00:00</span><i data-ic="arrow-up-right"></i></button>
+          <div id="assistant-anchor"></div>
+          <button class="rail-btn" data-view="settings" title="Налаштування"><i data-ic="settings"></i><span>Налаштування</span></button>
           <div class="rail-ver" id="rail-ver"></div>
         </div>
       </nav>
 
       <main class="views">
-        <!-- ============ STAGE ============ -->
         <section class="view is-active" id="view-stage">
           <div class="onboard" id="onboard" hidden></div>
 
-          <div class="stage-grid" id="stage-grid">
+          <div class="stage-grid" id="stage-grid" hidden>
             <div class="stage-main">
+              <div class="stage-config">
+                <label class="inline-select"><i data-ic="sliders-vertical"></i><select id="st-style" title="Стиль зачитки" aria-label="Стиль проєкту"></select></label>
+                <label class="inline-select"><i data-ic="globe"></i><select id="st-lang" title="Мова розпізнавання" aria-label="Мова проєкту"></select></label>
+                <div class="tr-grow"></div>
+                <button class="btn btn-ghost btn-sm" id="b-sample-tts" title="Послухати зразок у темпі стилю"><i data-ic="speech"></i>Зразок</button>
+                <button class="btn btn-ghost btn-sm" id="b-sample-ref" title="Послухати фразу з референсу"><i data-ic="ear"></i>Референс</button>
+                <button class="btn btn-sm" id="b-prompter" title="Плаваюче вікно поверх інших програм"><i data-ic="picture-in-picture-2"></i>Суфлер</button>
+              </div>
+
               <div class="prompt-card" id="prompt-card">
-                <canvas id="stage-canvas" aria-hidden="true"></canvas>
                 <div class="prompt-top">
-                  <div class="counter"><b id="st-n">—</b><span id="st-of">/ —</span></div>
-                  <div class="onair" id="onair"><span class="onair-dot"></span><span id="onair-label">Тиша</span></div>
+                  <div class="counter"><span>Фраза</span> <b id="st-n">—</b><span id="st-of">/ —</span></div>
+                  <div class="onair" id="onair" role="status"><span class="onair-dot"></span><span id="onair-label">Готово</span></div>
                   <div class="prompt-tools">
                     <div class="seg seg-sm" id="view-seg" role="group" aria-label="Вигляд тексту">
                       <button data-v="teleprompter" title="Телесуфлер"><i data-ic="captions"></i></button>
                       <button data-v="line" title="Рядок за рядком"><i data-ic="minus"></i></button>
                       <button data-v="full" title="Весь текст"><i data-ic="file-text"></i></button>
                     </div>
-                    <select class="sel-sm" id="st-style" title="Стиль проєкту" aria-label="Стиль проєкту"></select>
-                    <select class="sel-sm" id="st-lang" title="Мова, яку слухає розпізнавання в цьому проєкті" aria-label="Мова проєкту"></select>
-                    <button class="btn btn-sm btn-icon" id="b-edit-phrase" title="Редагувати фразу" aria-label="Редагувати фразу"><i data-ic="pencil"></i></button>
-                    <button class="btn btn-sm" id="b-sample-tts" title="Послухати фразу голосом синтезатора в темпі стилю"><i data-ic="speech"></i>Зразок</button>
-                    <button class="btn btn-sm" id="b-sample-ref" title="Послухати схожу за довжиною фразу з референсу"><i data-ic="ear"></i>Референс</button>
+                    <div class="text-size">
+                      <button id="font-less" title="Зменшити текст" aria-label="A− Зменшити текст">A−</button>
+                      <button id="font-more" title="Збільшити текст" aria-label="A+ Збільшити текст">A+</button>
+                    </div>
+                    <button class="icon-btn" id="b-edit-phrase" title="Редагувати фразу" aria-label="Редагувати фразу"><i data-ic="pencil"></i></button>
+                    <button class="icon-btn" id="b-focus" title="Режим фокуса (F)" aria-pressed="false" aria-label="Режим фокуса"><i data-ic="expand"></i></button>
                   </div>
                 </div>
                 <div class="prompt-text" id="stage-text"></div>
+                <div class="wave-area" aria-hidden="true"><canvas id="stage-canvas"></canvas></div>
                 <div class="phrase-edit" id="phrase-edit" hidden>
+                  <label for="pe-text" id="pe-title">Редагування фрази</label>
                   <textarea id="pe-text" rows="3" placeholder="Текст фрази"></textarea>
                   <div class="pe-actions">
-                    <button class="btn btn-sm btn-ghost btn-danger" id="pe-del" title="Видалити фразу"><i data-ic="trash-2"></i>Видалити</button>
-                    <button class="btn btn-sm" id="pe-add" title="Додати нову фразу після поточної"><i data-ic="plus"></i>Фраза після</button>
+                    <button class="btn btn-sm btn-ghost" id="pe-del" title="Зберегти фразу й дублі в архіві"><i data-ic="archive"></i>В архів</button>
+                    <button class="btn btn-sm" id="pe-add" title="Додати нову фразу після поточної"><i data-ic="plus"></i>Додати після</button>
                     <div class="pe-grow"></div>
                     <button class="btn btn-sm btn-ghost" id="pe-cancel">Скасувати</button>
                     <button class="btn btn-sm btn-solid" id="pe-save"><i data-ic="check"></i>Зберегти</button>
@@ -99,15 +112,15 @@
                 <div class="meter wide">
                   <div class="meter-h"><i data-ic="activity"></i>Інтонація <span class="meter-hint" id="v-range"></span></div>
                   <canvas id="pitch-canvas" class="pitch" aria-label="Крива інтонації"></canvas>
-                  <div class="meter-v"><b id="v-f0">—</b><span>Гц · зелена смуга: діапазон стилю довкола твого голосу</span></div>
+                  <div class="meter-v"><b id="v-f0">—</b><span>Гц</span></div>
                 </div>
                 <div class="meter">
                   <div class="meter-h"><i data-ic="volume-2"></i>Гучність <span class="clip" id="clip">CLIP</span></div>
-                  <div class="vu" aria-label="Рівень"><div class="vu-fill" id="vu-fill"></div><div class="vu-peak" id="vu-peak"></div><span class="vu-mark" style="left:70%"></span><span class="vu-mark" style="left:90%"></span></div>
-                  <div class="meter-v"><b id="v-db">—</b><span>дБ · тримайся між рисками</span></div>
+                  <div class="vu" role="meter" aria-label="Рівень мікрофона" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="-60"><div class="vu-fill" id="vu-fill"></div><div class="vu-peak" id="vu-peak"></div><span class="vu-mark" style="left:70%"></span><span class="vu-mark" style="left:90%"></span></div>
+                  <div class="meter-v"><b id="v-db">—</b><span>дБ</span></div>
                 </div>
                 <div class="meter">
-                  <div class="meter-h"><i data-ic="circle-check"></i>Оцінка фрази</div>
+                  <div class="meter-h"><i data-ic="circle-check"></i>Оцінка</div>
                   <div class="score">
                     <svg viewBox="0 0 120 120" class="score-ring" aria-hidden="true">
                       <circle class="ring-track" cx="60" cy="60" r="50" />
@@ -120,42 +133,59 @@
               </div>
 
               <div class="timeline-wrap">
+                <div class="timeline-legend"><span class="tl-total" id="tl-total"></span><button class="text-link tl-jump" id="b-jump-todo" hidden>Наступна без дубля<i data-ic="arrow-right"></i></button></div>
                 <div class="timeline" id="strip" aria-label="Фрази проєкту"></div>
-                <div class="timeline-legend"><span><i class="sw good"></i>є хороший дубль</span><span><i class="sw bad"></i>треба перечитати</span><span><i class="sw"></i>ще не читано</span><button class="btn btn-sm btn-ghost tl-jump" id="b-jump-todo" hidden><i data-ic="fast-forward"></i>До незаписаної</button><span class="tl-total" id="tl-total"></span></div>
               </div>
             </div>
 
             <aside class="stage-side">
-              <div class="side-h">
-                <h3>Дублі цієї фрази</h3>
-                <button class="btn btn-sm btn-ghost" id="b-takes"><i data-ic="layers"></i>Усі дублі</button>
+              <div class="script-map">
+                <div class="side-h">
+                  <h3>Сценарій <em id="map-count"></em></h3>
+                  <div>
+                    <button class="icon-btn" id="map-archive" title="Архів фраз" aria-label="Архів фраз" aria-haspopup="dialog" hidden><i data-ic="history"></i></button>
+                    <button class="icon-btn" id="map-filter" title="Лише без хорошого дубля" aria-label="Лише без хорошого дубля" aria-pressed="false"><i data-ic="list-filter"></i></button>
+                    <button class="icon-btn" id="map-search-btn" title="Знайти фразу (Ctrl+F)" aria-label="Знайти фразу" aria-expanded="false"><i data-ic="search"></i></button>
+                  </div>
+                </div>
+                <label class="search" id="map-search-wrap" hidden><i data-ic="search"></i><input id="map-search" type="search" placeholder="Номер або текст" aria-label="Знайти у сценарії" /></label>
+                <div class="phrase-map" id="phrase-map"></div>
               </div>
-              <div class="take-list" id="takes"></div>
+              <div class="side-takes">
+                <div class="side-h">
+                  <h3>Дублі <em id="take-count"></em></h3>
+                  <button class="text-link" id="b-takes">Усі дублі<i data-ic="arrow-up-right"></i></button>
+                </div>
+                <div class="take-list" id="takes"></div>
+              </div>
               <div class="side-final" id="side-final"></div>
             </aside>
           </div>
 
-          <div class="transport" id="transport">
-            <button class="rec" id="b-rec" aria-label="Запис"><span class="rec-core"></span></button>
-            <div class="tr-label"><b id="b-rec-label">Запис</b><span id="k-start"></span></div>
+          <div class="transport" id="transport" hidden>
+            <button class="rec" id="b-rec" aria-label="Запис"><span class="rec-core"></span><b id="b-rec-label">Запис</b><span id="k-start"></span></button>
+            <span class="rec-time" id="rec-time">00:00</span>
+            <button class="tr-btn" id="b-pause" title="Пауза"><i data-ic="pause"></i><b>Пауза</b><span id="k-pause"></span></button>
             <div class="tr-sep"></div>
-            <button class="tr-btn" id="b-pause"><i data-ic="pause"></i><b>Пауза</b><span id="k-pause"></span></button>
-            <button class="tr-btn" id="b-rollback"><i data-ic="rotate-ccw"></i><b>Відкат</b><span id="k-rollback"></span></button>
-            <button class="tr-btn" id="b-prev"><i data-ic="skip-back"></i><b>Назад</b><span id="k-prev"></span></button>
-            <button class="tr-btn" id="b-next"><i data-ic="skip-forward"></i><b>Далі</b><span id="k-next"></span></button>
-            <button class="tr-btn" id="b-good"><i data-ic="thumbs-up"></i><b>Дубль хороший</b><span id="k-good"></span></button>
+            <button class="tr-btn" id="b-prev" title="Попередня фраза"><i data-ic="skip-back"></i><b>Назад</b><span id="k-prev"></span></button>
+            <button class="tr-btn" id="b-rollback" title="Перечитати"><i data-ic="rotate-ccw"></i><b>Відкат</b><span id="k-rollback"></span></button>
+            <button class="tr-btn" id="b-next" title="Наступна фраза"><i data-ic="skip-forward"></i><b>Далі</b><span id="k-next"></span></button>
+            <div class="tr-sep"></div>
+            <button class="tr-btn" id="b-good" title="Підтвердити дубль"><i data-ic="thumbs-up"></i><b>Взяти дубль</b><span id="k-good"></span></button>
+            <button class="tr-btn" id="b-rehearse" aria-pressed="false" title="Читати за підсвіткою без запису (R)"></button>
+            <button class="btn btn-sm" id="rehearsal-rate" title="Змінити темп репетиції" aria-label="Змінити темп репетиції" hidden>1×</button>
             <div class="tr-grow"></div>
-            <div class="tr-pending" id="tr-pending" hidden><span class="spin"></span>перевіряю дубль</div>
-            <button class="btn btn-ghost btn-icon" id="b-tick-toggle" title="Звук «тік» при відкаті" aria-label="Перемкнути звук відкату"><i data-ic="bell"></i></button>
-            <button class="btn btn-ghost" id="b-prompter"><i data-ic="picture-in-picture-2"></i>Суфлер</button>
-            <button class="btn btn-solid" id="b-export"><i data-ic="download"></i><span>Зібрати final.wav</span></button>
+            <div class="tr-pending" id="tr-pending" hidden><span class="spin"></span>Перевірка</div>
+            <button class="icon-btn" id="b-tick-toggle" title="Звук при відкаті" aria-label="Перемкнути звук відкату"><i data-ic="bell"></i></button>
+            <button class="btn btn-solid" id="b-export"><i data-ic="download"></i><span>Експорт</span></button>
           </div>
         </section>
 
         <!-- ============ SCRIPT ============ -->
         <section class="view" id="view-script">
           <header class="view-head">
-            <div><h2>Новий проєкт</h2><p class="lead">Встав текст і обери стиль. VoxTake розіб'є його на фрази на один видих і розставить наголоси та паузи.</p></div>
+            <div><h2>Новий проєкт</h2><p class="lead">Встав текст або імпортуй файл. Межі фраз можна змінювати у правій колонці.</p></div>
+            <button class="btn btn-ghost btn-sm" hidden id="clear-draft"><i data-ic="eraser"></i>Очистити чернетку</button>
           </header>
           <div class="script-grid">
             <div class="panel">
@@ -165,7 +195,7 @@
                 <label class="field"><span>Мова тексту</span><select id="f-lang"></select></label>
               </div>
               <div class="style-brief" id="style-brief"></div>
-              <label class="field grow"><span>Текст <em id="f-count"></em></span><textarea id="f-text" placeholder="Встав сюди текст, який читатимеш"></textarea></label>
+              <label class="field grow"><span>Текст <em id="f-count"></em><small id="draft-status" role="status"></small></span><textarea id="f-text" placeholder="Встав сюди текст, який читатимеш"></textarea></label>
               <div class="row-actions">
                 <button class="btn" id="b-import-text" title="Імпортувати текст або субтитри (.txt, .md, .srt, .vtt)"><i data-ic="file-up"></i>Імпорт файлу</button>
                 <button class="btn" id="b-split"><i data-ic="scissors"></i>Розбити на фрази</button>
@@ -178,7 +208,7 @@
                 <div class="legend"><span><b class="st">наголос</b></span><span><i class="pz">|</i> пауза</span><span><i class="pz">‖</i> кінець речення</span></div>
               </div>
               <ol class="phrase-list" id="phrase-list"></ol>
-              <p class="empty" id="phrase-empty">Тут з'являться фрази. Кожну можна поправити: новий рядок ділить фразу, а щоб з'єднати дві, зітри межу.</p>
+              <p class="empty" id="phrase-empty">Тут з’явиться розмітка. Enter ділить фразу, а Backspace на початку об’єднує її з попередньою.</p>
             </div>
           </div>
         </section>
@@ -186,9 +216,10 @@
         <!-- ============ PROJECTS ============ -->
         <section class="view" id="view-projects">
           <header class="view-head">
-            <div><h2>Проєкти</h2><p class="lead" id="projects-dir"></p></div>
+            <div><h2 id="projects-heading">Проєкти</h2><p class="lead" id="projects-dir"></p></div>
             <div class="view-actions">
               <label class="search"><i data-ic="search"></i><input type="search" id="project-search" placeholder="Знайти проєкт" aria-label="Знайти проєкт" /></label>
+              <button class="btn" id="b-archive" aria-controls="project-cards" aria-pressed="false"><i data-ic="archive"></i>Архів</button>
               <button class="btn btn-solid" id="b-new-project"><i data-ic="plus"></i>Новий проєкт</button>
             </div>
           </header>
@@ -229,14 +260,14 @@
         <!-- ============ RECOGNITION ============ -->
         <section class="view" id="view-models">
           <header class="view-head">
-            <div><h2>Розпізнавання мови</h2><p class="lead">Локальні моделі Whisper працюють без інтернету. Хмарні провайдери платні. Якщо обрана хмара і встановлена локальна модель, слова підсвічує локальна, а в хмару йде лише підсумкова перевірка дубля.</p></div>
+            <div><h2>Розпізнавання мови</h2><p class="lead">Whisper працює офлайн. Обраний хмарний сервіс отримує дублі для перевірки. Без активної локальної моделі він також отримує фрагменти для підсвітки слів. Кожен запит може бути платним.</p></div>
           </header>
           <div class="accel" id="accel" aria-live="polite"></div>
           <div class="engine-row">
             <label class="field"><span>Хто перевіряє дублі</span><select id="eng-select"></select></label>
-            <div class="seg" role="tablist">
-              <button class="seg-btn is-active" data-seg="local"><i data-ic="hard-drive"></i>Локальні моделі</button>
-              <button class="seg-btn" data-seg="cloud"><i data-ic="cloud"></i>Хмара</button>
+            <div class="seg" role="group" aria-label="Джерело розпізнавання">
+              <button class="seg-btn is-active" data-seg="local" aria-pressed="true" aria-controls="models-local"><i data-ic="hard-drive"></i>Локальні моделі</button>
+              <button class="seg-btn" data-seg="cloud" aria-pressed="false" aria-controls="models-cloud"><i data-ic="cloud"></i>Хмара</button>
             </div>
           </div>
           <div id="models-local" class="rows"></div>
@@ -253,7 +284,17 @@
       </main>
     </div>
 
-    <div class="modal-backdrop" id="hk-modal" hidden>
+    <dialog class="studio-dialog" id="export-dialog" aria-labelledby="export-heading"></dialog>
+    <dialog class="studio-dialog" id="phrase-archive" aria-labelledby="archive-heading">
+      <div class="modal-h">
+        <h3 id="archive-heading"><i data-ic="history"></i>Архів фраз</h3>
+        <button class="icon-btn" id="archive-close" aria-label="Закрити архів фраз"><i data-ic="x"></i></button>
+      </div>
+      <p class="archive-note">Фрази зберігаються разом із дублями. Вони не потраплять до експорту, доки ти їх не повернеш.</p>
+      <div id="archive-lines"></div>
+      <p id="archive-error" role="alert" hidden></p>
+    </dialog>
+    <dialog class="modal-backdrop" id="hk-modal" aria-labelledby="hk-modal-title">
       <div class="modal" role="dialog" aria-modal="true" aria-labelledby="hk-modal-title">
         <div class="modal-h">
           <h3 id="hk-modal-title"><i data-ic="keyboard"></i>Гарячі клавіші VoxTake</h3>
@@ -265,12 +306,12 @@
             <div class="hk-list" id="hk-global"></div>
           </div>
           <div>
-            <h4>На Сцені (коли вікно активне)</h4>
+            <h4>У студії</h4>
             <div class="hk-list" id="hk-local"></div>
           </div>
         </div>
         <p class="modal-note">Глобальні комбінації можна змінити в розділі «Налаштування».</p>
       </div>
-    </div>
+    </dialog>
   </body>
 </html>

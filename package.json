@@ -1,11 +1,12 @@
 {
   "name": "voxtake",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "test": "playwright test",
     "preview": "vite preview",
     "tauri": "tauri"
   },
@@ -19,6 +20,8 @@
     "lucide-static": "^1.83.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.66.1",
     "@tauri-apps/cli": "^2",
     "typescript": "~6.0.3",
     "vite": "^8.0.16"

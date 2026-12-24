@@ -109,11 +109,32 @@ pub fn align(script: &[WordMark], heard: &[HeardWord], target_rate: f32) -> Alig
     let mut p = 0usize; // next expected script word
 
     let chars = |w: &str| w.chars().count();
+    // Consecutive takes overlap. The previous line can end with several words
+    // from the middle of this one. Prefer a confirmed opening over that suffix,
+    // but keep genuine restarts when there was already an opening word.
+    let prefix = script.len().min(3);
+    let opening = (prefix >= 2).then(|| {
+        heard.windows(prefix).position(|run| {
+            run[0].norm == script[0].norm && run[1..].iter().zip(&script[1..]).all(|(a,b)| similar(&a.norm, &b.norm))
+        })
+    }).flatten();
+    // A missed first word still leaves a reliable anchor when at least
+    // three consecutive tokens agree exactly. Do not mark the missing
+    // word correct, or skip a genuine first attempt at this sentence.
+    let skip = opening.or_else(|| {
+        (script.len() >= 4).then(|| heard.windows(3).position(|run| {
+            run.iter().zip(&script[1..4]).all(|(a, b)| a.norm == b.norm)
+        })).flatten()
+    }).filter(|&i| !heard[..i].iter().any(|w| similar(&w.norm, &script[0].norm))).unwrap_or(0);
     for (hi, h) in heard.iter().enumerate() {
         if h.norm.is_empty() {
             continue;
         }
-        if FILLERS.contains(&h.norm.as_str()) {
+        if hi < skip && !FILLERS.contains(&h.norm.as_str()) {
+            out.extra_words.push(h.text.clone());
+            continue;
+        }
+        if FILLERS.contains(&h.norm.as_str()) && !script.get(p).is_some_and(|w| w.norm == h.norm) {
             out.fillers.push(h.text.clone());
             continue;
         }
@@ -236,6 +257,40 @@ mod tests {
 
     fn heard(words: &[(&str, f32, f32)]) -> Vec<HeardWord> {
         words.iter().map(|(t, a, b)| HeardWord::new(t, *a, *b)).collect()
+    }
+
+    #[test]
+    fn overlapping_tail_cannot_hide_a_confirmed_phrase_opening() {
+        let p = phrase_from_text("Слухай, як співає вітер у горах восени.", 0, 6.0);
+        let h: Vec<_> = "вітер у горах навесні слухай як співає вітер у горах восени"
+            .split_whitespace().enumerate().map(|(i,w)| HeardWord::new(w, i as f32, (i+1) as f32)).collect();
+        let a = align(&p.words, &h, 6.);
+        assert_eq!(a.accuracy(), 1.);
+        assert_eq!(a.matched[0], Some(4));
+        assert_eq!(a.repeats, 0);
+        assert!(a.cuts.is_empty());
+    }
+
+    #[test]
+    fn a_missed_first_word_does_not_make_an_overlapping_tail_the_opening() {
+        let p = phrase_from_text("Ask what you can do for your country.", 0, 5.);
+        let h: Vec<_> = "country can do for you as what you can do for your country"
+            .split_whitespace().enumerate().map(|(i,w)| HeardWord::new(w, i as f32, (i+1) as f32)).collect();
+        let a = align(&p.words, &h, 5.);
+        assert_eq!(a.matched[0], None);
+        assert_eq!(a.matched[1], Some(6));
+        assert_eq!(a.hard_matched, 7);
+        assert_eq!(a.missing(&p.words), ["Ask"]);
+        assert!(a.cuts.is_empty());
+    }
+
+    #[test]
+    fn intentional_interjection_is_not_a_stumble() {
+        let p = phrase_from_text("Ну що, почнемо?", 0, 6.0);
+        let h = heard(&[("Ну", 0., 0.1), ("що", 0.1, 0.3), ("почнемо", 0.4, 1.)]);
+        let a = align(&p.words, &h, 6.);
+        assert!(a.fillers.is_empty());
+        assert_eq!(a.accuracy(), 1.);
     }
 
     #[test]

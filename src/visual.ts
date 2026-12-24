@@ -1,92 +1,101 @@
-// The live "stage": a glowing voice ribbon that answers the microphone,
-// the pitch curve against the range of the style, and take waveforms.
-
+// Shared canvas renderers. Paint only visible canvases, cap resolution on HiDPI screens.
 function fit(canvas: HTMLCanvasElement) {
   const r = canvas.getBoundingClientRect();
-  const d = devicePixelRatio || 1;
+  const d = Math.min(2, devicePixelRatio || 1);
   canvas.width = Math.max(1, Math.round(r.width * d));
   canvas.height = Math.max(1, Math.round(r.height * d));
 }
 
 export class VoiceRibbon {
   private ctx: CanvasRenderingContext2D;
-  private levels: number[] = new Array(140).fill(0);
-  private target = 0;
-  private live = 0;
+  private history = new Float32Array(220);
+  private cursor = 0;
   private hot = false;
-  private t0 = performance.now();
-  private still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  private accentRgb = "255,74,98";
-  private rgbTick = 0;
+  private motion = matchMedia("(prefers-reduced-motion: reduce)");
+  private visible = false;
+  private frame = 0;
+  private previous = 0;
+  private startColor = "#7157ed";
+  private endColor = "#ac89ff";
+  private loudness = 0;
 
   constructor(private canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext("2d")!;
-    this.refreshAccent();
+    const theme = () => {
+      const css = getComputedStyle(document.documentElement);
+      this.startColor = css.getPropertyValue("--voice").trim() || "#7157ed";
+      this.endColor = css.getPropertyValue("--voice-end").trim() || "#ac89ff";
+      this.draw();
+    };
+    theme();
+    window.addEventListener("voxtake:theme", theme);
     new ResizeObserver(() => { fit(canvas); this.draw(); }).observe(canvas);
-    fit(canvas);
-    if (!this.still) requestAnimationFrame(this.loop);
-    else this.draw();
+    new IntersectionObserver(([entry]) => { this.visible = entry.isIntersecting; this.sync(); }).observe(canvas);
+    document.addEventListener("visibilitychange", this.sync);
+    this.motion.addEventListener("change", this.sync);
   }
 
-  private refreshAccent() {
-    const raw = getComputedStyle(document.documentElement).getPropertyValue("--studio-accent-rgb").trim();
-    if (raw) this.accentRgb = raw;
-  }
-
-  /** level in dBFS */
   push(db: number) {
-    this.target = Math.max(0, Math.min(1, (db + 58) / 48));
+    const level = Math.max(0, Math.min(1, (db + 55) / 48));
+    this.loudness += (level - this.loudness) * .38;
+    this.history[this.cursor] = level;
+    this.cursor = (this.cursor + 1) % this.history.length;
+    if (this.hot && this.visible && !document.hidden) this.draw();
   }
 
   setHot(on: boolean) {
+    if (this.hot === on) return;
     this.hot = on;
-    if (this.still) this.draw();
+    if (on) this.history.fill(0);
+    this.sync();
   }
 
-  private loop = () => {
-    // nothing to draw while the window is hidden
-    if (!document.hidden) {
-      this.live += (this.target - this.live) * 0.3;
-      this.target *= 0.93;
-      this.levels.push(this.live);
-      this.levels.shift();
-      this.draw();
-    }
-    requestAnimationFrame(this.loop);
+  private sync = () => {
+    cancelAnimationFrame(this.frame);
+    if (!this.visible || document.hidden) return;
+    this.draw();
+    if (!this.motion.matches && !this.hot) this.frame = requestAnimationFrame(this.animate);
   };
 
-  private draw() {
-    const { ctx, canvas } = this;
-    if (++this.rgbTick % 12 === 0 || this.still) this.refreshAccent();
-    const w = canvas.width, h = canvas.height, d = devicePixelRatio || 1;
+  private animate = (now: number) => {
+    if (now - this.previous > 48) {
+      this.draw(now / 1000);
+      this.previous = now;
+    }
+    this.frame = requestAnimationFrame(this.animate);
+  };
+
+  private draw(time = 0) {
+    const { ctx, canvas, history, hot } = this;
+    const w = canvas.width, h = canvas.height;
+    if (w < 2 || h < 2) return;
+    const n = Math.min(history.length, Math.max(32, Math.floor(canvas.clientWidth / 5.3)));
+    const step = w / n;
     ctx.clearRect(0, 0, w, h);
-    const mid = h * 0.78;
-    const t = (performance.now() - this.t0) / 1000;
-    const n = this.levels.length;
-    const rgb = this.hot ? this.accentRgb : "150,150,158";
-    for (let layer = 0; layer < 3; layer++) {
+    const gradient = ctx.createLinearGradient(0, 0, w, 0);
+    gradient.addColorStop(0, this.endColor);
+    gradient.addColorStop(.45, this.startColor);
+    gradient.addColorStop(1, this.endColor);
+    ctx.strokeStyle = gradient;
+    ctx.lineWidth = step * .50;
+    ctx.lineCap = "round";
+    // A soft decorative wave when idle. Live recording shows the actual level history.
+    for (let i = 0; i < n; i++) {
+      const u = (i + .5) / n;
+      const x = step * (i + .5);
+      const envelope = Math.sin(Math.PI * u);
+      const level = history[(this.cursor + history.length - n + i) % history.length];
+      const carrier = Math.abs(Math.sin(u * 23 + Math.sin(u * 14 + time * .6) + time * .48));
+      const texture = .3 + .7 * Math.abs(Math.sin(i * 2.26 + time * .7) * Math.cos(i * .83 - time * .28));
+      const size = hot ? level * .96 : (.55 + .3 * this.loudness) * envelope * (.25 + carrier * .85) * texture;
+      const half = Math.max(.2, Math.min(h * .46, size * h * .5));
+      ctx.globalAlpha = hot ? .86 : .23 + envelope * .52;
       ctx.beginPath();
-      for (let i = 0; i < n; i++) {
-        const x = (i / (n - 1)) * w;
-        const env = Math.sin((i / (n - 1)) * Math.PI);
-        const a = this.levels[i] * h * 0.2 * env;
-        const y = mid + Math.sin(i * 0.2 + t * (2 + layer * 0.8) + layer * 1.7) * (a + 1.5 * d) * (1 - layer * 0.25);
-        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
-      }
-      ctx.strokeStyle = `rgba(${rgb},${(this.hot ? 0.8 : 0.35) - layer * 0.22})`;
-      ctx.lineWidth = (2 - layer * 0.5) * d;
-      ctx.shadowColor = `rgba(${rgb},0.9)`;
-      ctx.shadowBlur = (this.hot ? 16 : 4) * d;
+      ctx.moveTo(x, h / 2 - half);
+      ctx.lineTo(x, h / 2 + half);
       ctx.stroke();
     }
-    ctx.shadowBlur = 0;
-    if (this.hot) {
-      const g = ctx.createRadialGradient(w / 2, h * 1.08, 0, w / 2, h * 1.08, w * 0.5);
-      g.addColorStop(0, `rgba(${this.accentRgb},${0.12 + this.live * 0.32})`);
-      g.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, w, h);
-    }
+    ctx.globalAlpha = 1;
   }
 }
 
@@ -96,6 +105,7 @@ export class PitchPlot {
   private pts: { t: number; f: number | null }[] = [];
   private recent: number[] = [];
   private median = 0;
+  private samples = 0;
   /** semitones the style spans (p10..p90) */
   range = 12;
 
@@ -107,6 +117,8 @@ export class PitchPlot {
 
   reset() {
     this.pts = [];
+    this.recent = [];
+    this.median = 0;
     this.draw();
   }
 
@@ -116,7 +128,7 @@ export class PitchPlot {
     if (f) {
       this.recent.push(f);
       if (this.recent.length > 400) this.recent.shift();
-      if (this.recent.length % 10 === 0 || !this.median) {
+      if (++this.samples % 10 === 0 || !this.median) {
         const s = [...this.recent].sort((a, b) => a - b);
         this.median = s[s.length >> 1];
       }
@@ -143,7 +155,7 @@ export class PitchPlot {
     ctx.setLineDash([]);
     if (!this.pts.length || !this.median) return;
     const tEnd = this.pts[this.pts.length - 1].t;
-    ctx.strokeStyle = "#f2f2f3";
+    ctx.strokeStyle = "#15ac8c";
     ctx.lineWidth = 2 * d;
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
@@ -175,7 +187,7 @@ export function drawWave(canvas: HTMLCanvasElement, peaks: number[], seconds: nu
     const t = ((i + 0.5) / n) * seconds;
     const inKeep = t >= keep[0] && t <= keep[1] && !cuts.some(([a, b]) => t >= a && t < b);
     const played = progress >= 0 && t <= progress;
-    ctx.fillStyle = !inKeep ? "rgba(255,255,255,0.14)" : played ? hi : "rgba(242,242,243,0.82)";
+    ctx.fillStyle = !inKeep ? "rgba(136,142,171,.32)" : played ? hi : "rgba(125,112,212,.82)";
     const bh = Math.max(1.5 * d, (peaks[i] / max) * (h - 4 * d));
     ctx.fillRect((i / n) * w, (h - bh) / 2, bw, bh);
   }
