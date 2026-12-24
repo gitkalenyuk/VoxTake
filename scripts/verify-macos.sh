@@ -34,10 +34,14 @@ done
 binary="$bundle/Contents/MacOS/$(key CFBundleExecutable)"
 [[ -x "$binary" && "$(lipo -archs "$binary")" == "$arch" ]]
 file "$binary"
+min_os=$(otool -l "$binary" | awk '$1 == "cmd" {build=($2 == "LC_BUILD_VERSION")} build && $1 == "minos" {print $2}')
+echo "Mach-O deployment target: $min_os"
+[[ "$min_os" =~ ^11[.]0([.]0)?$ ]]
 codesign --verify --deep --strict --verbose=2 "$bundle"
 codesign -dvv "$bundle" 2>&1 | grep -E '^(Identifier|Signature|TeamIdentifier)='
 deps=$(otool -L "$binary")
 echo "$deps"
+grep -Fq '/Metal.framework/' <<< "$deps"
 if grep -E '[[:space:]](/Users/|/opt/homebrew/|/usr/local/|/private/tmp/)' <<< "$deps"; then
   echo 'Application depends on a path on the build host.' >&2
   exit 1

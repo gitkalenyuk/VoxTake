@@ -15,7 +15,6 @@ on:
           - apple-silicon
           - apple-silicon-macos-15
           - intel
-          - apple-silicon-via-intel
         default: apple-silicon
         required: true
 
@@ -24,7 +23,7 @@ permissions:
 
 jobs:
   package:
-    runs-on: ${{ (inputs.platform == 'intel' || inputs.platform == 'apple-silicon-via-intel') && 'macos-15-intel' || (inputs.platform == 'apple-silicon-macos-15' && 'macos-15' || 'macos-26') }}
+    runs-on: ${{ inputs.platform == 'intel' && 'macos-15-intel' || (inputs.platform == 'apple-silicon-macos-15' && 'macos-15' || 'macos-26') }}
     env:
       PLATFORM: ${{ inputs.platform }}
       TARGET: ${{ inputs.platform == 'intel' && 'x86_64-apple-darwin' || 'aarch64-apple-darwin' }}
@@ -49,12 +48,11 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo 'set(GGML_NATIVE OFF CACHE BOOL "Portable macOS build" FORCE)' > "$RUNNER_TEMP/ggml_portable.cmake"
-          if [[ "$PLATFORM" == apple-silicon-via-intel ]]; then
-            [[ "$(uname -m)" == x86_64 ]]
-            echo 'set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Apple Silicon" FORCE)' >> "$RUNNER_TEMP/ggml_portable.cmake"
-            echo "CFLAGS_aarch64_apple_darwin=-arch arm64" >> "$GITHUB_ENV"
-            echo "CXXFLAGS_aarch64_apple_darwin=-arch arm64" >> "$GITHUB_ENV"
-          fi
+          case "$PLATFORM" in
+            apple-silicon|apple-silicon-macos-15) [[ "$(uname -m)" == arm64 ]] ;;
+            intel) [[ "$(uname -m)" == x86_64 ]] ;;
+            *) exit 1 ;;
+          esac
           echo "CMAKE_PROJECT_INCLUDE=$RUNNER_TEMP/ggml_portable.cmake" >> "$GITHUB_ENV"
           echo "CMAKE=$(command -v cmake)" >> "$GITHUB_ENV"
           echo "LIBCLANG_PATH=$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib" >> "$GITHUB_ENV"
@@ -67,14 +65,24 @@ jobs:
           bash scripts/verify-macos.sh "$image" "$TARGET" "$VERSION"
       - name: Test Rust library on Mac
         working-directory: src-tauri
+        run: cargo test --locked --lib --target "$TARGET"
+      - name: Recognize a public speech sample locally on this Mac
+        working-directory: src-tauri
         run: |
-          if [[ "$PLATFORM" == apple-silicon-via-intel ]]; then
-            # The native Intel runner can validate an arm64 bundle and link the
-            # arm64 test harness. It cannot execute Apple Silicon instructions.
-            cargo test --locked --lib --target "$TARGET" --no-run
-          else
-            cargo test --locked --lib --target "$TARGET"
-          fi
+          set -euo pipefail
+          export VOXTAKE_QA_DIR="$RUNNER_TEMP/whisper-check"
+          mkdir -p "$VOXTAKE_QA_DIR"
+          (
+            cd "$VOXTAKE_QA_DIR"
+            curl --fail --location --retry 4 --retry-all-errors --output speech.wav \
+              https://raw.githubusercontent.com/ggml-org/whisper.cpp/a8d002cfd879315632a579e73f0148d06959de36/samples/jfk.wav
+            curl --fail --location --retry 4 --retry-all-errors --output ggml-base-q5_1.bin \
+              https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin
+            echo '59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e  speech.wav' | shasum -a 256 -c -
+            echo '422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898  ggml-base-q5_1.bin' | shasum -a 256 -c -
+          )
+          cargo test --locked --lib --target "$TARGET" e2e::local_whisper_smoke -- --ignored --exact --nocapture | tee "$RUNNER_TEMP/speech-test.log"
+          grep -F '1 passed' "$RUNNER_TEMP/speech-test.log"
       - uses: actions/upload-artifact@v4
         with:
           name: package-macos-${{ env.ARCH }}

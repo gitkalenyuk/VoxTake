@@ -53,6 +53,21 @@ test("idle waves animate and stop when reduced motion is enabled", async ({ page
   await expect.poll(waveChanged).toBe(false);
 });
 
+test("dark take labels open with readable text when motion is reduced", async ({ page, browserName }) => {
+  await page.addInitScript(() => localStorage.setItem("voxtake.theme", "dark"));
+  await page.goto("/");
+  await page.click("#b-prev");
+  if (browserName === "webkit") await expect(page.locator("html")).toHaveClass(/\bmac\b/);
+  const firstFrame = await page.locator(".t-id").first().evaluate(label => {
+    const color = getComputedStyle(label);
+    const root = getComputedStyle(document.documentElement);
+    return {foreground: color.color, ink: root.color, transitions: color.transitionDuration};
+  });
+  expect(firstFrame.ink).toBe("rgb(240, 240, 251)");
+  expect(firstFrame.foreground).toBe(firstFrame.ink);
+  expect(firstFrame.transitions).toBe("0s");
+});
+
 test("minimum width accommodates desktop window controls and long device names", async ({ page }) => {
   await page.setViewportSize({width:920,height:620});
   await page.emulateMedia({ reducedMotion: "reduce" });

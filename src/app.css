@@ -212,5 +212,7 @@ kbd { font:11px/1.5 var(--mono); background:var(--surface-2); border:1px solid v
   .studio-app:not(.compact) .rail { width:var(--rail); box-shadow:var(--float) }
 }
 @media (prefers-reduced-motion:reduce) {
-  *, *::before, *::after { animation-duration:.001ms !important; animation-iteration-count:1 !important; transition-duration:.001ms !important; scroll-behavior:auto !important }
+  /* Even a tiny nonzero global duration opts all inherited properties into
+     transitions. WebKit could paint new take labels black on a dark surface. */
+  *, *::before, *::after { animation:none !important; transition:none !important; scroll-behavior:auto !important }
 }
