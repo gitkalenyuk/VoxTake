@@ -128,52 +128,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-15
-            target: aarch64-apple-darwin
-            arch: aarch64
-          - runner: macos-15-intel
-            target: x86_64-apple-darwin
-            arch: x64
-    runs-on: ${{ matrix.runner }}
-    env:
-      TARGET: ${{ matrix.target }}
-      VERSION: ${{ needs.prepare.outputs.version }}
-      ARCH: ${{ matrix.arch }}
-      MACOSX_DEPLOYMENT_TARGET: "11.0"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-      - name: Portable whisper.cpp with Metal
-        run: |
-          command -v cmake >/dev/null 2>&1 || brew install cmake
-          echo 'set(GGML_NATIVE OFF CACHE BOOL "Portable macOS build" FORCE)' > "$RUNNER_TEMP/ggml_portable.cmake"
-          echo "CMAKE_PROJECT_INCLUDE=$RUNNER_TEMP/ggml_portable.cmake" >> "$GITHUB_ENV"
-          echo "CMAKE=$(command -v cmake)" >> "$GITHUB_ENV"
-          echo "LIBCLANG_PATH=$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib" >> "$GITHUB_ENV"
-      - run: npm ci
-      - name: Build native DMG
-        run: npm run tauri build -- --target "$TARGET" --bundles dmg
-      - name: Check signature, architecture, resources and permissions on mounted DMG
-        run: |
-          image="src-tauri/target/$TARGET/release/bundle/dmg/VoxTake_${VERSION}_${ARCH}.dmg"
-          bash scripts/verify-macos.sh "$image" "$TARGET" "$VERSION"
-      - name: Test native Rust library on Mac
-        working-directory: src-tauri
-        run: cargo test --locked --lib --target "$TARGET"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: package-macos-${{ matrix.arch }}
-          retention-days: 10
-          compression-level: 0
-          if-no-files-found: error
-          path: src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+        platform: [apple-silicon, intel]
+    uses: ./.github/workflows/macos.yml
+    with:
+      platform: ${{ matrix.platform }}
 
   release:
     needs: [prepare, interface, windows, macos]

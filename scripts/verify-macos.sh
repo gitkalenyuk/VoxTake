@@ -9,7 +9,7 @@ case "${2:?Supply the Rust target triple}" in
   *) echo 'Unknown Mac target' >&2; exit 1 ;;
 esac
 version=${3:?Supply the expected version}
-[[ -f "$image" && "$(uname -m)" == "$arch" ]]
+[[ -f "$image" && "$(uname -s)" == Darwin ]]
 hdiutil verify "$image"
 mount_dir=$(mktemp -d "${TMPDIR:-/tmp}/voxtake-dmg.XXXXXX")
 cleanup() {
@@ -26,7 +26,7 @@ plutil -lint "$plist"
 [[ "$(key CFBundleIdentifier)" == 'app.voxtake.desktop' ]]
 [[ "$(key CFBundleShortVersionString)" == "$version" ]]
 [[ -n "$(key NSMicrophoneUsageDescription)" ]]
-[[ "$(key LSMinimumSystemVersion)" == '11.0' ]]
+[[ "$(key LSMinimumSystemVersion)" =~ ^11\.0(\.0)?$ ]]
 [[ -d "$mount_dir/Applications" || -L "$mount_dir/Applications" ]]
 for doc in LICENSE THIRD_PARTY.txt; do
   cmp "$doc" "$bundle/Contents/Resources/$doc"

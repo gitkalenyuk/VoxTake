@@ -1,0 +1,84 @@
+name: Build macOS package
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      platform:
+        type: choice
+        description: Target Mac and build host
+        options:
+          - apple-silicon
+          - apple-silicon-macos-15
+          - intel
+          - apple-silicon-via-intel
+        default: apple-silicon
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ${{ (inputs.platform == 'intel' || inputs.platform == 'apple-silicon-via-intel') && 'macos-15-intel' || (inputs.platform == 'apple-silicon-macos-15' && 'macos-15' || 'macos-26') }}
+    env:
+      PLATFORM: ${{ inputs.platform }}
+      TARGET: ${{ inputs.platform == 'intel' && 'x86_64-apple-darwin' || 'aarch64-apple-darwin' }}
+      ARCH: ${{ inputs.platform == 'intel' && 'x64' || 'aarch64' }}
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ env.TARGET }}
+      - name: Portable whisper.cpp with Metal
+        run: |
+          set -euo pipefail
+          command -v cmake >/dev/null 2>&1 || brew install cmake
+          version="$(node -p "require('./package.json').version")"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo 'set(GGML_NATIVE OFF CACHE BOOL "Portable macOS build" FORCE)' > "$RUNNER_TEMP/ggml_portable.cmake"
+          if [[ "$PLATFORM" == apple-silicon-via-intel ]]; then
+            [[ "$(uname -m)" == x86_64 ]]
+            echo 'set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Apple Silicon" FORCE)' >> "$RUNNER_TEMP/ggml_portable.cmake"
+            echo "CFLAGS_aarch64_apple_darwin=-arch arm64" >> "$GITHUB_ENV"
+            echo "CXXFLAGS_aarch64_apple_darwin=-arch arm64" >> "$GITHUB_ENV"
+          fi
+          echo "CMAKE_PROJECT_INCLUDE=$RUNNER_TEMP/ggml_portable.cmake" >> "$GITHUB_ENV"
+          echo "CMAKE=$(command -v cmake)" >> "$GITHUB_ENV"
+          echo "LIBCLANG_PATH=$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib" >> "$GITHUB_ENV"
+      - run: npm ci
+      - name: Build native DMG
+        run: npm run tauri build -- --target "$TARGET" --bundles dmg
+      - name: Check signature, architecture, resources and permissions on mounted DMG
+        run: |
+          image="src-tauri/target/$TARGET/release/bundle/dmg/VoxTake_${VERSION}_${ARCH}.dmg"
+          bash scripts/verify-macos.sh "$image" "$TARGET" "$VERSION"
+      - name: Test Rust library on Mac
+        working-directory: src-tauri
+        run: |
+          if [[ "$PLATFORM" == apple-silicon-via-intel ]]; then
+            # The native Intel runner can validate an arm64 bundle and link the
+            # arm64 test harness. It cannot execute Apple Silicon instructions.
+            cargo test --locked --lib --target "$TARGET" --no-run
+          else
+            cargo test --locked --lib --target "$TARGET"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-macos-${{ env.ARCH }}
+          retention-days: 10
+          compression-level: 0
+          if-no-files-found: error
+          path: src-tauri/target/${{ env.TARGET }}/release/bundle/dmg/*.dmg
