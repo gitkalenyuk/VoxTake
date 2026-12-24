@@ -177,3 +177,12 @@ jobs:
             exit 1
           fi
           gh release create "$TAG" --target "$GITHUB_SHA" --title "VoxTake $TAG" --notes-file docs/RELEASE.uk.md packages/*
+
+  site:
+    needs: release
+    if: github.event_name == 'push' || (inputs.publish && github.ref == 'refs/heads/main')
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yml

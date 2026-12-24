@@ -5,29 +5,88 @@ on:
     branches: ["main"]
     paths:
       - "website/**"
+      - "scripts/build-pages.mjs"
+      - "scripts/pages-release.mjs"
       - ".github/workflows/pages.yml"
+      - "src/assets/microphone-lilac.png"
+      - "src/assets/voxtake.svg"
+      - "docs/styles.png"
+      - "styles/*.json"
+      - "THIRD_PARTY.txt"
+      - "LICENSE"
+  release:
+    types: [published]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      html_digest: ${{ steps.verify_public.outputs.html_digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Confirm every direct download belongs to the published version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v$(node -p "require('./package.json').version")"
+          gh release view "$tag" --json assets,tagName,isDraft,isPrerelease > "$RUNNER_TEMP/voxtake-release.json"
+          gh release download "$tag" --pattern 'SHA256SUMS.txt' --output "$RUNNER_TEMP/SHA256SUMS.txt"
+          node scripts/build-pages.mjs "$RUNNER_TEMP/voxtake-release.json" "$RUNNER_TEMP/SHA256SUMS.txt"
+      - run: npx playwright install --with-deps chromium webkit firefox --only-shell
+      - run: npm run site:test
+      - id: verify_public
+        name: Record the exact HTML checked by the browser tests
+        run: |
+          grep -q 'id="dl-portable"' dist-pages/index.html
+          echo "html_digest=$(sha256sum dist-pages/index.html | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist-pages
+
   deploy:
+    needs: verify
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: website
       - id: deployment
         uses: actions/deploy-pages@v4
+      - name: Check published HTML
+        env:
+          URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          set -eu
+          for i in {1..12}; do
+            if curl -fsSL --max-time 15 "${URL}?build=$GITHUB_RUN_ID-$i" -o "$RUNNER_TEMP/live.html" &&
+               echo "${{ needs.verify.outputs.html_digest }}  $RUNNER_TEMP/live.html" | sha256sum --check --status; then
+              echo "VoxTake downloads are live at $URL"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo '::error::The deployed page has not appeared at the project URL'
+          exit 1

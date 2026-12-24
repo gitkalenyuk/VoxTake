@@ -2,7 +2,7 @@
 
 **Студія озвучення для Windows і macOS.** Читайте зі сценарію, повертайтеся до невдалих фраз і збирайте голосову доріжку з найкращих дублів. Локальний режим працює без мережі після встановлення моделі Whisper.
 
-[Коротка інструкція](docs/portable-ua.md) · [Перевірки та джерела](docs/QA.md) · [Специфікація](SPEC.md) · [Опубліковані версії](https://github.com/gitkalenyuk/VoxTake/releases) · [Внесок у проєкт](CONTRIBUTING.md)
+[Сайт і демо суфлера](https://gitkalenyuk.github.io/VoxTake/) · [На Mac](docs/mac-ua.md) · [Windows Portable](docs/portable-ua.md) · [Перевірки та джерела](docs/QA.md) · [Специфікація](SPEC.md) · [Опубліковані версії](https://github.com/gitkalenyuk/VoxTake/releases) · [Внесок у проєкт](CONTRIBUTING.md)
 
 ![Студія VoxTake з картою сценарію, хвилею й панеллю запису](docs/stage.png)
 
@@ -13,7 +13,7 @@
 | Варіант | Як скористатися |
 |---|---|
 | Windows x64, інсталятор | Установіть `VoxTake_2.0.0_x64-setup.exe`. Відкрийте «Розпізнавання» й додайте модель. |
-| Windows x64, Portable | Розпакуйте весь `VoxTake-2.0.0-portable-win64.zip` у доступну для запису папку. Запускайте `VoxTake.exe`. За наявності Small Q5 в `data/models` окреме завантаження не потрібне. |
+| Windows x64, Portable | Розпакуйте весь `VoxTake-2.0.0-portable-win64.zip` у доступну для запису папку. Запускайте `VoxTake.exe`. Модель Small Q5 уже є в `data/models`. |
 | macOS 11+, Apple Silicon | Виберіть `VoxTake_2.0.0_aarch64.dmg` для Mac із чипом серії M. Відкрийте образ і перетягніть VoxTake у «Програми». |
 | macOS 11+, Intel | Виберіть `VoxTake_2.0.0_x64.dmg`. Тип процесора вказано в меню Apple → «Про цей Mac». |
 
@@ -81,6 +81,8 @@ cargo test --locked
 cargo clippy --locked --lib --tests -- -D warnings
 ```
 
+Для тестування макета Mac установіть WebKit командою `npx playwright install webkit` та запустіть `VOXTAKE_WEBKIT=1 npm test` у Bash. У PowerShell виконайте `$env:VOXTAKE_WEBKIT = "1"`, а потім `npm test`. Цей режим додає WebKit до тестів Chromium. Реальні збірки і тести бібліотеки Rust на обох типах Mac запускаються в GitHub Actions.
+
 `npm run dev` запускає браузерний деморежим. `npm run tauri dev` запускає настільну студію. Обидві команди слід виконувати з кореня проєкту. Для ізольованої копії можна задати `VOXTAKE_HOME`. Шлях `VOXTAKE_MODELS` замінює стандартну папку моделей.
 
 ### Збірка для Windows
@@ -115,6 +117,12 @@ bash scripts/verify-macos.sh "src-tauri/target/$target/release/bundle/dmg/VoxTak
 ```
 
 Скрипт монтує DMG лише для читання та перевіряє архітектуру, підпис, версію, опис дозволу мікрофона й ліцензії. Ручний запуск Release Build без параметра `publish` залишає результат в артефактах GitHub Actions. Публікація з основної гілки або за тегом відбувається лише після успіху всіх платформ.
+
+Окремий процес [Build macOS package](.github/workflows/macos.yml) дає змогу перевірити одну архітектуру без публікації. Параметр `apple-silicon` збирає й тестує застосунок на Mac із чипом серії M, `intel` запускає те саме на Mac із процесором Intel. Результати зберігаються в артефактах GitHub Actions.
+
+### Сайт
+
+[Інструкція для GitHub Pages](website/README.md) описує локальне складання, оновлення знімків і перевірку завантажень перед публікацією. [Демо суфлера](https://gitkalenyuk.github.io/VoxTake/#styles) працює в браузері без мікрофона.
 
 ### Де шукати код
 

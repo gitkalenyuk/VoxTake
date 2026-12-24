@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "site:build": "node scripts/build-pages.mjs",
+    "site:test": "node --test website/tests/release-checks.mjs && playwright test --config website/playwright.config.ts",
     "test": "playwright test",
     "preview": "vite preview",
     "tauri": "tauri"
